@@ -833,3 +833,296 @@ def caller() -> None:
     assert "    env: str" in rewritten
     assert "    retries: NotRequired[int]" in rewritten
     assert "def _log_extra(meta: _LogExtraMetaDict) -> None:" in rewritten
+
+
+def test_literal_style_enum_and_strenum_intenum_toggles(tmp_path: Path) -> None:
+    code = """from dataclasses import dataclass
+
+def choose_mode(mode: str) -> int:
+    if mode not in ("fast", "safe"):
+        raise ValueError(mode)
+    return 1 if mode == "fast" else 2
+
+def choose_code(code: int) -> str:
+    if code not in (200, 404):
+        raise ValueError(code)
+    return "ok" if code == 200 else "miss"
+
+def get_env(prod: bool) -> str:
+    if prod:
+        return "prod"
+    return "dev"
+
+def get_rank(top: bool) -> int:
+    if top:
+        return 1
+    return 2
+
+class Worker:
+    def __init__(self) -> None:
+        self.state: str = "idle"
+        self.priority: int = 1
+
+    def run(self) -> None:
+        self.state = "busy"
+        self.priority = 2
+
+@dataclass
+class Job:
+    kind: str
+    retries: int
+
+def _dispatch(tag: str, level: int, dry_run: bool) -> None:
+    _ = (tag, level, dry_run)
+
+def caller() -> None:
+    Job("batch", 1)
+    Job("stream", 2)
+    _dispatch("a", 10, True)
+    _dispatch("b", 20, True)
+"""
+    mod = tmp_path / "enum_style.py"
+    mod.write_text(code, encoding="utf-8")
+    index = index_files([mod], project_root=tmp_path)
+
+    # Default enum mode: StrEnum for str, IntEnum for int.
+    cands_both = run_rules(
+        index,
+        NarrowerConfig(
+            max_tier=2, closed_world=True, literal_style="enum", use_strenum=True, use_intenum=True
+        ),
+    )
+    by_key = {(c.symbol.rsplit(".", maxsplit=1)[-1], c.target_name, c.code): c for c in cands_both}
+
+    assert (
+        by_key[("choose_mode", "mode", RuleCode.NT101)].suggested_type == 'StrEnum("fast", "safe")'
+    )
+    assert by_key[("choose_mode", "mode", RuleCode.NT101)].is_fixable is False
+    assert (
+        "consider defining a `StrEnum`" in by_key[("choose_mode", "mode", RuleCode.NT101)].message
+    )
+
+    assert by_key[("choose_code", "code", RuleCode.NT101)].suggested_type == "IntEnum(200, 404)"
+    assert by_key[("choose_code", "code", RuleCode.NT101)].is_fixable is False
+    assert (
+        "consider defining an `IntEnum`" in by_key[("choose_code", "code", RuleCode.NT101)].message
+    )
+
+    assert by_key[("get_env", None, RuleCode.NT103)].suggested_type == 'StrEnum("dev", "prod")'
+    assert by_key[("get_env", None, RuleCode.NT103)].is_fixable is False
+    assert by_key[("get_rank", None, RuleCode.NT103)].suggested_type == "IntEnum(1, 2)"
+    assert by_key[("get_rank", None, RuleCode.NT103)].is_fixable is False
+
+    assert by_key[("Worker", "state", RuleCode.NT104)].suggested_type == 'StrEnum("busy", "idle")'
+    assert by_key[("Worker", "state", RuleCode.NT104)].is_fixable is False
+    assert by_key[("Worker", "priority", RuleCode.NT104)].suggested_type == "IntEnum(1, 2)"
+    assert by_key[("Worker", "priority", RuleCode.NT104)].is_fixable is False
+
+    assert by_key[("_dispatch", "tag", RuleCode.NT201)].suggested_type == 'StrEnum("a", "b")'
+    assert by_key[("_dispatch", "tag", RuleCode.NT201)].is_fixable is False
+    assert by_key[("_dispatch", "level", RuleCode.NT201)].suggested_type == "IntEnum(10, 20)"
+    assert by_key[("_dispatch", "level", RuleCode.NT201)].is_fixable is False
+
+    assert by_key[("Job", "kind", RuleCode.NT203)].suggested_type == 'StrEnum("batch", "stream")'
+    assert by_key[("Job", "kind", RuleCode.NT203)].is_fixable is False
+    assert by_key[("Job", "retries", RuleCode.NT203)].suggested_type == "IntEnum(1, 2)"
+    assert by_key[("Job", "retries", RuleCode.NT203)].is_fixable is False
+
+    # NT205 constant bool is unaffected by literal_style="enum".
+    assert by_key[("_dispatch", "dry_run", RuleCode.NT205)].suggested_type == "Literal[True]"
+    assert by_key[("_dispatch", "dry_run", RuleCode.NT205)].is_fixable is True
+
+    # Advisory enum candidates must not modify source during rewrite.
+    non_bool_cands = [c for c in cands_both if c.code != RuleCode.NT205]
+    assert all(c.needs_literal_import is False for c in non_bool_cands)
+    assert rewrite_module_source(code, non_bool_cands) == code
+
+    # Asymmetric toggle: StrEnum for str, plain Enum for int.
+    cands_str_only = run_rules(
+        index,
+        NarrowerConfig(
+            max_tier=2,
+            closed_world=True,
+            literal_style="enum",
+            use_strenum=True,
+            use_intenum=False,
+        ),
+    )
+    by_str_only = {
+        (c.symbol.rsplit(".", maxsplit=1)[-1], c.target_name, c.code): c for c in cands_str_only
+    }
+    assert (
+        by_str_only[("choose_mode", "mode", RuleCode.NT101)].suggested_type
+        == 'StrEnum("fast", "safe")'
+    )
+    assert by_str_only[("choose_code", "code", RuleCode.NT101)].suggested_type == "Enum(200, 404)"
+    assert (
+        "consider defining an `Enum`"
+        in by_str_only[("choose_code", "code", RuleCode.NT101)].message
+    )
+
+    # Asymmetric toggle: plain Enum for str, IntEnum for int.
+    cands_int_only = run_rules(
+        index,
+        NarrowerConfig(
+            max_tier=2,
+            closed_world=True,
+            literal_style="enum",
+            use_strenum=False,
+            use_intenum=True,
+        ),
+    )
+    by_int_only = {
+        (c.symbol.rsplit(".", maxsplit=1)[-1], c.target_name, c.code): c for c in cands_int_only
+    }
+    assert (
+        by_int_only[("choose_mode", "mode", RuleCode.NT101)].suggested_type
+        == 'Enum("fast", "safe")'
+    )
+    assert (
+        by_int_only[("choose_code", "code", RuleCode.NT101)].suggested_type == "IntEnum(200, 404)"
+    )
+
+
+def test_literal_style_enum_matches_existing_enums_and_respects_preference(tmp_path: Path) -> None:
+    (tmp_path / "shared_enums.py").write_text(
+        """from enum import Enum, IntEnum, StrEnum
+
+class ModeStr(StrEnum):
+    FAST = "fast"
+    SAFE = "safe"
+
+class ModePlain(Enum):
+    FAST = "fast"
+    SAFE = "safe"
+
+class HttpCode(Enum):
+    OK = 200
+    MISSING = 404
+
+class DupA(StrEnum):
+    X = "x"
+    Y = "y"
+
+class DupB(StrEnum):
+    X = "x"
+    Y = "y"
+""",
+        encoding="utf-8",
+    )
+    mod = tmp_path / "consumer.py"
+    mod.write_text(
+        """from enum import StrEnum
+from shared_enums import DupA, DupB, HttpCode, ModePlain, ModeStr
+
+class LocalStatus(StrEnum):
+    OK = "ok"
+    ERR = "err"
+
+def parse_status(raw: str) -> LocalStatus:
+    return LocalStatus(raw)
+
+def get_mode(flag: bool) -> str:
+    if flag:
+        return "fast"
+    return "safe"
+
+def get_http(ok: bool) -> int:
+    if ok:
+        return 200
+    return 404
+
+def get_dup(flag: bool) -> str:
+    if flag:
+        return "x"
+    return "y"
+""",
+        encoding="utf-8",
+    )
+    index = index_files([tmp_path / "shared_enums.py", mod], project_root=tmp_path)
+
+    # use_strenum=True prefers ModeStr over ModePlain; falls back to plain HttpCode when no IntEnum exists.
+    cands_typed = run_rules(
+        index,
+        NarrowerConfig(max_tier=1, literal_style="enum", use_strenum=True, use_intenum=True),
+        target_files={mod},
+    )
+    by_fn = {c.symbol.rsplit(".", maxsplit=1)[-1]: c for c in cands_typed}
+
+    assert by_fn["parse_status"].suggested_type == "LocalStatus"
+    assert by_fn["parse_status"].is_fixable is False
+    assert "consider using existing enum `LocalStatus`" in by_fn["parse_status"].message
+
+    assert by_fn["get_mode"].suggested_type == "ModeStr"
+    assert by_fn["get_http"].suggested_type == "HttpCode"
+    # Ambiguous DupA vs DupB falls back to defining a new StrEnum.
+    assert by_fn["get_dup"].suggested_type == 'StrEnum("x", "y")'
+
+    # use_strenum=False prefers ModePlain over ModeStr.
+    cands_plain = run_rules(
+        index,
+        NarrowerConfig(max_tier=1, literal_style="enum", use_strenum=False, use_intenum=False),
+        target_files={mod},
+    )
+    by_fn_plain = {c.symbol.rsplit(".", maxsplit=1)[-1]: c for c in cands_plain}
+    assert by_fn_plain["get_mode"].suggested_type == "ModePlain"
+    assert by_fn_plain["get_http"].suggested_type == "HttpCode"
+    assert by_fn_plain["parse_status"].suggested_type == "LocalStatus"
+
+
+def test_strenum_and_intenum_member_narrowing_in_nt104_and_nt203(tmp_path: Path) -> None:
+    code = """from dataclasses import dataclass
+from enum import IntEnum, StrEnum
+
+class Status(StrEnum):
+    IDLE = "idle"
+    RUNNING = "running"
+
+class Priority(IntEnum):
+    LOW = 1
+    HIGH = 2
+
+class Runner:
+    def __init__(self, urgent: bool) -> None:
+        self.status: str = Status.IDLE
+        self.priority: int = Priority.HIGH if urgent else Priority.LOW
+
+    def start(self) -> None:
+        self.status = Status.RUNNING
+
+@dataclass
+class Task:
+    status: str
+    priority: int
+
+def caller() -> None:
+    Task(Status.IDLE, Priority.LOW)
+    Task(Status.RUNNING, Priority.HIGH)
+"""
+    mod = tmp_path / "enum_attrs.py"
+    mod.write_text(code, encoding="utf-8")
+    index = index_files([mod], project_root=tmp_path)
+
+    for style in ("literal", "enum"):
+        cands = run_rules(
+            index,
+            NarrowerConfig(max_tier=2, closed_world=True, literal_style=style),
+        )
+        by_target = {
+            (c.symbol.rsplit(".", maxsplit=1)[-1], c.target_name, c.code): c for c in cands
+        }
+        assert by_target[("Runner", "status", RuleCode.NT104)].suggested_type == "Status"
+        assert by_target[("Runner", "status", RuleCode.NT104)].is_fixable is True
+        assert by_target[("Runner", "priority", RuleCode.NT104)].suggested_type == "Priority"
+        assert by_target[("Runner", "priority", RuleCode.NT104)].is_fixable is True
+
+        assert by_target[("Task", "status", RuleCode.NT203)].suggested_type == "Status"
+        assert by_target[("Task", "status", RuleCode.NT203)].is_fixable is True
+        assert by_target[("Task", "priority", RuleCode.NT203)].suggested_type == "Priority"
+        assert by_target[("Task", "priority", RuleCode.NT203)].is_fixable is True
+
+        rewritten = rewrite_module_source(code, cands)
+        assert "self.status: Status = Status.IDLE" in rewritten
+        assert "self.priority: Priority = Priority.HIGH if urgent else Priority.LOW" in rewritten
+        assert "    status: Status\n" in rewritten
+        assert "    priority: Priority\n" in rewritten

@@ -48,12 +48,13 @@ class ClassAttrFact:
     line: int
     col: int
     annotation_str: str
-    kind: TypingLiteral["optional", "literal", "union"]
+    kind: TypingLiteral["optional", "literal", "enum_attr", "union"]
     declared_in_init: bool
     has_none_default: bool = False
     optional_inner: str | None = None
     primitive_kind: TypingLiteral["str", "int"] | None = None
     observed_literals: frozenset[ExtractedLiteral] = field(default_factory=frozenset)
+    observed_enum_attrs: frozenset[tuple[str, str]] = field(default_factory=frozenset)
     union_members: tuple[str, ...] = ()
     observed_types: frozenset[str] = field(default_factory=frozenset)
 
@@ -81,6 +82,8 @@ class _AttrWriteSummary:
     deleted: bool = False
     has_non_literal: bool = False
     literals: set[ExtractedLiteral] = field(default_factory=set)
+    all_enum_attrs: bool = True
+    enum_attrs: set[tuple[str, str]] = field(default_factory=set)
     has_unknown_type: bool = False
     observed_types: set[str] = field(default_factory=set)
 
@@ -141,6 +144,23 @@ def _build_attr_fact(
             declared_in_init=decl.declared_in_init,
             has_none_default=decl.has_none_default,
             optional_inner=decl.optional_inner,
+        )
+    if (
+        decl.primitive_kind is not None
+        and summary.has_write
+        and summary.all_enum_attrs
+        and summary.enum_attrs
+    ):
+        line, col = get_position(decl.name, decl.declared_in_init)
+        return ClassAttrFact(
+            name=decl.name,
+            line=line,
+            col=col,
+            annotation_str=decl.annotation_str,
+            kind="enum_attr",
+            declared_in_init=decl.declared_in_init,
+            primitive_kind=decl.primitive_kind,
+            observed_enum_attrs=frozenset(summary.enum_attrs),
         )
     if (
         decl.primitive_kind is not None
@@ -374,6 +394,7 @@ class _SelfAttrWriteVisitor(cst.CSTVisitor):
             summary = self.writes[attr]
             summary.has_write = True
             summary.has_non_literal = True
+            summary.all_enum_attrs = False
             summary.has_unknown_type = True
         return True
 
@@ -431,11 +452,26 @@ def _record_attr_write(
         summary.literals.add(lit)
     else:
         summary.has_non_literal = True
+    _record_enum_attr_write(summary, value)
     inferred = _infer_attr_expr_type(value, local_types, known_class_names)
     if inferred is None:
         summary.has_unknown_type = True
     else:
         summary.observed_types.add(inferred)
+
+
+def _record_enum_attr_write(summary: _AttrWriteSummary, expr: cst.BaseExpression) -> None:
+    """Track `<EnumCls>.<MEMBER>` expressions assigned to a class attribute."""
+    if not summary.all_enum_attrs:
+        return
+    if isinstance(expr, cst.IfExp):
+        _record_enum_attr_write(summary, expr.body)
+        _record_enum_attr_write(summary, expr.orelse)
+        return
+    if isinstance(expr, cst.Attribute) and isinstance(expr.value, cst.Name):
+        summary.enum_attrs.add((expr.value.value, expr.attr.value))
+        return
+    summary.all_enum_attrs = False
 
 
 def _infer_attr_expr_type(

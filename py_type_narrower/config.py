@@ -5,12 +5,15 @@ from __future__ import annotations
 import logging
 import tomllib
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from py_type_narrower.models import RuleCode
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+LiteralStyle = Literal["literal", "enum"]
+VALID_LITERAL_STYLES: frozenset[str] = frozenset({"literal", "enum"})
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +54,9 @@ class NarrowerConfig:
     include_test_files: bool = False
     index_project_root: bool = True
     scaffold_typeddict: bool = False
+    literal_style: LiteralStyle = "literal"
+    use_strenum: bool = True
+    use_intenum: bool = True
 
     def active_rules(self) -> set[RuleCode]:
         """Return the set of enabled rule codes after applying ignores."""
@@ -101,6 +107,8 @@ def _apply_scalar_options(cfg: NarrowerConfig, section: dict[str, object]) -> No
         ("include-test-files", "include_test_files", bool),
         ("index-project-root", "index_project_root", bool),
         ("scaffold-typeddict", "scaffold_typeddict", bool),
+        ("use-strenum", "use_strenum", bool),
+        ("use-intenum", "use_intenum", bool),
     )
     for toml_key, attr, expected_type in scalar_spec:
         val = section.get(toml_key)
@@ -108,6 +116,16 @@ def _apply_scalar_options(cfg: NarrowerConfig, section: dict[str, object]) -> No
             continue
         if isinstance(val, expected_type):
             setattr(cfg, attr, val)
+
+    raw_literal_style = section.get("literal-style")
+    if isinstance(raw_literal_style, str):
+        normalized = raw_literal_style.strip().lower()
+        if normalized == "literal":
+            cfg.literal_style = "literal"
+        elif normalized == "enum":
+            cfg.literal_style = "enum"
+        else:
+            logger.warning("Ignoring unknown literal-style in config: %s", raw_literal_style)
 
 
 def _apply_collection_options(cfg: NarrowerConfig, section: dict[str, object]) -> None:

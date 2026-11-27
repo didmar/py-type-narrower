@@ -187,6 +187,7 @@ class ClassInfo:
     typeddict_total: bool = True
     is_kw_only_dataclass: bool = False
     enum_kind: TypingLiteral["str", "int"] | None = None
+    plain_enum_kind: TypingLiteral["str", "int"] | None = None
     enum_members: frozenset[str] = field(default_factory=frozenset)
     enum_values: frozenset[ExtractedLiteral] = field(default_factory=frozenset)
     fields: list[FieldInfo] = field(default_factory=list)
@@ -591,11 +592,14 @@ class _DefinitionCollector(cst.CSTVisitor):
         is_structured = is_dataclass or is_attrs or is_namedtuple or is_pydantic or is_typeddict
         typeddict_total = _extract_typeddict_total(node) if is_typeddict else True
         enum_kind = _detect_enum_kind(bases)
-        enum_members, enum_values = (
-            _extract_enum_members(node, enum_kind)
-            if enum_kind is not None
-            else (frozenset(), frozenset())
-        )
+        is_plain_enum = enum_kind is None and _is_plain_enum(bases)
+        plain_enum_kind: TypingLiteral["str", "int"] | None = None
+        if enum_kind is not None:
+            enum_members, enum_values = _extract_enum_members(node, enum_kind)
+        elif is_plain_enum:
+            enum_members, enum_values, plain_enum_kind = _extract_plain_enum_members(node)
+        else:
+            enum_members, enum_values = (frozenset(), frozenset())
         prefix = ".".join(c.name for c in self._class_stack)
         cls_name = f"{prefix}.{node.name.value}" if prefix else node.name.value
         qualname = f"{self.module_name}.{cls_name}"
@@ -622,7 +626,7 @@ class _DefinitionCollector(cst.CSTVisitor):
                 self.known_class_names,
                 lambda name, in_init: _lookup_class_attr_position(cls_pos, name, in_init=in_init),
             )
-            if not (is_proto_abc or is_structured or enum_kind)
+            if not (is_proto_abc or is_structured or enum_kind or is_plain_enum)
             else []
         )
         cls_info = ClassInfo(
@@ -644,6 +648,7 @@ class _DefinitionCollector(cst.CSTVisitor):
             typeddict_total=typeddict_total,
             is_kw_only_dataclass=is_kw_only_dc or is_kw_only_attrs or is_pydantic,
             enum_kind=enum_kind,
+            plain_enum_kind=plain_enum_kind,
             enum_members=enum_members,
             enum_values=enum_values,
             fields=fields,
@@ -1387,6 +1392,43 @@ def _detect_enum_kind(bases: list[str]) -> TypingLiteral["str", "int"] | None:
         if "int" in bases or "builtins.int" in bases:
             return "int"
     return None
+
+
+def _is_plain_enum(bases: list[str]) -> bool:
+    """Return True if class bases inherit from plain `Enum` without `str`/`int`."""
+    return any(b in ENUM_BASE_NAMES for b in bases)
+
+
+def _extract_plain_enum_members(
+    node: cst.ClassDef,
+) -> tuple[frozenset[str], frozenset[ExtractedLiteral], TypingLiteral["str", "int"] | None]:
+    """Extract member names, uniform str/int literal values, and inferred kind from a plain Enum."""
+    if not isinstance(node.body, cst.IndentedBlock):
+        return (frozenset(), frozenset(), None)
+    members: set[str] = set()
+    values: set[ExtractedLiteral] = set()
+    kinds: set[str] = set()
+    has_non_literal_member = False
+    for stmt in node.body.body:
+        if not isinstance(stmt, cst.SimpleStatementLine):
+            continue
+        for small in stmt.body:
+            if not isinstance(small, cst.Assign) or len(small.targets) != 1:
+                continue
+            target = small.targets[0].target
+            if not isinstance(target, cst.Name) or target.value.startswith("_"):
+                continue
+            members.add(target.value)
+            lit = extract_literal(small.value)
+            if lit is not None and lit.kind in {"str", "int"}:
+                values.add(lit)
+                kinds.add(lit.kind)
+            else:
+                has_non_literal_member = True
+    if has_non_literal_member or len(kinds) != 1 or not values:
+        return (frozenset(members), frozenset(), None)
+    inferred_kind: TypingLiteral["str", "int"] = "str" if next(iter(kinds)) == "str" else "int"
+    return (frozenset(members), frozenset(values), inferred_kind)
 
 
 def _extract_enum_members(

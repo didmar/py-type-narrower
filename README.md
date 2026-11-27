@@ -80,6 +80,7 @@ Other options:
 - `--closed-world` — Use this for applications or internal services where all callers live in the repo (as opposed to a public library). Unlocks narrowing on public functions and methods.
 - `--unsafe-fixes` — Also apply Tier 2 fixes inferred from call sites across your codebase (`fix` only applies local Tier 1 fixes by default).
 - `--scaffold-typeddict` — Generate `TypedDict` classes for functions returning or accepting fixed-key `dict`s (otherwise reported as advisory suggestions).
+- `--literal-style` — Choose how closed `str`/`int` value domains are reported: `literal` (default, narrows to `Literal[...]`) or `enum` (emits advisory suggestions for `StrEnum`/`IntEnum`/`Enum` or matching in-scope enums instead of inserting `Literal[...]`). Pair with `--[no-]use-strenum` and `--[no-]use-intenum` (both default to `true`) to choose between `StrEnum`/`IntEnum` and plain `Enum` independently for `str` and `int` domains.
 - `--changed` / `--diff-base main` — Only check or fix files modified in git or on the current branch, which is useful for gradual adoption or CI.
 - `--exclude` — Exclude directories, files, or glob patterns from indexing (repeatable). For example, pass `--exclude tests` if your test suite is not type-checked and you don't want test calls (such as `pytest.raises` error-path tests) to suppress narrowing.
 - `--format` — Output format for `check`: `text` (default), `json`, or `sarif` (for editors and GitHub Code Scanning).
@@ -94,7 +95,7 @@ Rules are split into two tiers: **Tier 1 (Local)** rules prove narrower types fr
 | `NT101` | 1 (Local) | Parameter typed `str`/`int` is exhaustively guarded to literals in the function body (`if/elif/else raise`, negative guard + raise, `match`, constant dict subscript, or `StrEnum`/`IntEnum` coercion) | Safe |
 | `NT102` | 1 (Local) | Return type `T \| None` / `Optional[T]` never returns `None` along any path | Safe |
 | `NT103` | 1 (Local) | Return type `str`/`int` only returns constant literals or `StrEnum`/`IntEnum` members | Safe |
-| `NT104` | 1 (Local) | Class attribute narrowed locally (`T \| None` always initialized non-`None`, `str`/`int` only assigned literals, or union with unused branch(es)) | Safe |
+| `NT104` | 1 (Local) | Class attribute narrowed locally (`T \| None` always initialized non-`None`, `str`/`int` only assigned literals or `StrEnum`/`IntEnum` members, or union with unused branch(es)) | Safe |
 | `NT105` | 1 (Local) | Return union `A \| B \| C` has unused branch(es) | Safe |
 | `NT106` | 1 (Local) | Variadic `tuple[T, ...]` return always yields a fixed-length tuple literal (`tuple[T1, T2]`) | Safe |
 | `NT107` | 1 (Local) | Container or generator return (`list[T \| None]`, `dict[K, V \| None]`, `Iterator[T \| None]`, `Generator[T \| None, ...]`) never contains/yields `None` | Safe |
@@ -102,7 +103,7 @@ Rules are split into two tiers: **Tier 1 (Local)** rules prove narrower types fr
 | `NT109` | 1 (Local) | Structured `dict` return with constant string keys narrows to an existing `TypedDict`, `dict[Literal[...], V]`, or reports/scaffolds a `TypedDict` (`--scaffold-typeddict`) | Safe* |
 | `NT201` | 2 (Codebase) | Parameter typed `str`/`int` only receives literals from a small set or `StrEnum`/`IntEnum` members across callers (also flags single-constant parameters) | Unsafe |
 | `NT202` | 2 (Codebase) | Parameter typed `T \| None` never receives `None` across callers | Unsafe |
-| `NT203` | 2 (Codebase) | Dataclass, `NamedTuple`, `attrs`, Pydantic `BaseModel`, or `TypedDict` field (`str`/`int`, `T \| None`, or `NotRequired[T]`) can be narrowed across instantiations and writes | Unsafe |
+| `NT203` | 2 (Codebase) | Dataclass, `NamedTuple`, `attrs`, Pydantic `BaseModel`, or `TypedDict` field (`str`/`int` literals or `StrEnum`/`IntEnum` members, `T \| None`, or `NotRequired[T]`) can be narrowed across instantiations and writes | Unsafe |
 | `NT204` | 2 (Codebase) | Parameter union `A \| B \| C` has unused branch(es) across callers | Unsafe |
 | `NT205` | 2 (Codebase) | Boolean parameter always receives a single constant (`True` or `False`) | Unsafe |
 | `NT206` | 2 (Codebase) | Call-site structured `dict` parameter narrows to an existing `TypedDict`, `dict[Literal[...], V]`, or reports/scaffolds a `TypedDict` (`--scaffold-typeddict`) | Unsafe* |
@@ -131,6 +132,9 @@ max-tier = 2
 min-confidence = 50
 closed-world = true
 max-literals = 8
+literal-style = "literal"  # or "enum" for advisory StrEnum/IntEnum/Enum suggestions
+use-strenum = true
+use-intenum = true
 min-call-sites = 2
 max-passes = 2
 verify = true

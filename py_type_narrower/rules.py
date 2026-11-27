@@ -20,6 +20,7 @@ from py_type_narrower.cst_utils import (
     extract_union_members,
     extract_variadic_tuple_element,
     format_literal_type,
+    format_literal_values,
     format_union_type,
     matches_union_member,
 )
@@ -53,6 +54,7 @@ from py_type_narrower.scorer import (
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
+    from typing import Literal as TypingLiteral
 
     from py_type_narrower.body_analysis import ParamGuardInfo, ReturnSummary
     from py_type_narrower.class_analysis import ClassAttrFact
@@ -180,7 +182,7 @@ def _evaluate_class_rules(
     if ctx.config.max_tier >= Tier.LOCAL and RuleCode.NT104 in ctx.active:
         out.extend(_rule_nt104_always_initialized_attrs(cls, ctx))
     if ctx.config.max_tier >= Tier.WHOLE_REPO and RuleCode.NT203 in ctx.active:
-        out.extend(_rule_nt203_structured_fields(cls, ctx.index, ctx.config))
+        out.extend(_rule_nt203_structured_fields(cls, ctx))
 
 
 def _run_tier1_function_rules(
@@ -268,6 +270,8 @@ def _rule_nt101_guarded_params(
 
     results: list[NarrowingCandidate] = []
     for param in _non_receiver_params(func):
+        if param.primitive_kind is None:
+            continue
         extracted = _extract_nt101_matching_literals(func, param, ctx.index)
         if extracted is None:
             continue
@@ -277,11 +281,18 @@ def _rule_nt101_guarded_params(
         if _has_incompatible_nt101_caller(func, param, matching, ctx):
             continue
 
-        suggested = format_literal_type(matching)
+        resolution = _resolve_literal_target(
+            matching=matching,
+            primitive_kind=param.primitive_kind,
+            module_name=func.module_name,
+            ctx=ctx,
+        )
         evidence = [
             EvidenceItem(kind="body_guard", detail=reason, file=func.file, line=func.line)
             for reason in reasons
         ]
+        if resolution.evidence_item is not None:
+            evidence.append(resolution.evidence_item)
         results.append(
             NarrowingCandidate(
                 code=RuleCode.NT101,
@@ -293,16 +304,17 @@ def _rule_nt101_guarded_params(
                 target_kind=TargetKind.PARAMETER,
                 target_name=param.name,
                 current_type=param.annotation_str or param.primitive_kind or "str",
-                suggested_type=suggested,
-                needs_literal_import=True,
+                suggested_type=resolution.suggested_type,
+                needs_literal_import=resolution.needs_literal_import,
                 message=(
                     f"Parameter `{param.name}` in `{func.name}` is guarded to "
-                    f"{suggested} in the function body"
+                    f"{resolution.display_values} in the function body{resolution.advisory_suffix}"
                 ),
                 evidence=evidence,
                 score=score_tier1_guarded_param(is_private=func.is_private),
                 is_public=not func.is_private,
                 is_single_constant=len(matching) == 1,
+                is_fixable=resolution.is_fixable,
             )
         )
     return results
@@ -539,7 +551,22 @@ def _rule_nt103_literal_return(
     ):
         return []
 
-    suggested = format_literal_type(matching)
+    resolution = _resolve_literal_target(
+        matching=matching,
+        primitive_kind=func.return_primitive_kind,
+        module_name=func.module_name,
+        ctx=ctx,
+    )
+    evidence = [
+        EvidenceItem(
+            kind="return_literals",
+            detail=f"Every return statement yields a constant in {resolution.display_values}",
+            file=func.file,
+            line=func.line,
+        )
+    ]
+    if resolution.evidence_item is not None:
+        evidence.append(resolution.evidence_item)
     return [
         NarrowingCandidate(
             code=RuleCode.NT103,
@@ -551,25 +578,19 @@ def _rule_nt103_literal_return(
             target_kind=TargetKind.RETURN,
             target_name=None,
             current_type=func.return_annotation_str,
-            suggested_type=suggested,
-            needs_literal_import=True,
+            suggested_type=resolution.suggested_type,
+            needs_literal_import=resolution.needs_literal_import,
             message=(
                 f"Return type of `{func.name}` is `{func.return_annotation_str}`, "
-                f"but it only returns {suggested}"
+                f"but it only returns {resolution.display_values}{resolution.advisory_suffix}"
             ),
-            evidence=[
-                EvidenceItem(
-                    kind="return_literals",
-                    detail=f"Every return statement yields a constant in {suggested}",
-                    file=func.file,
-                    line=func.line,
-                )
-            ],
+            evidence=evidence,
             score=score_tier1_literal_return(
                 is_private=func.is_private, closed_world=ctx.config.closed_world
             ),
             is_public=not func.is_private,
             is_single_constant=len(matching) == 1,
+            is_fixable=resolution.is_fixable,
         )
     ]
 
@@ -633,11 +654,11 @@ def _rule_nt104_always_initialized_attrs(
     cls: ClassInfo,
     ctx: _RuleEvalContext,
 ) -> list[NarrowingCandidate]:
-    """NT104: Class attributes narrowable via class-local Optional, Literal, or Union analysis."""
+    """NT104: Class attributes narrowable via class-local Optional, Literal, Enum, or Union analysis."""
     has_subclasses = _class_has_subclasses(cls, ctx.index)
     results: list[NarrowingCandidate] = []
     for fact in cls.attr_facts:
-        cand = _evaluate_single_attr_fact(cls, fact, ctx.config, has_subclasses=has_subclasses)
+        cand = _evaluate_single_attr_fact(cls, fact, ctx, has_subclasses=has_subclasses)
         if cand is not None:
             results.append(cand)
     return results
@@ -646,11 +667,11 @@ def _rule_nt104_always_initialized_attrs(
 def _evaluate_single_attr_fact(
     cls: ClassInfo,
     fact: ClassAttrFact,
-    config: NarrowerConfig,
+    ctx: _RuleEvalContext,
     *,
     has_subclasses: bool,
 ) -> NarrowingCandidate | None:
-    """Turn a ClassAttrFact (optional, literal, or union) into an NT104 candidate if eligible."""
+    """Turn a ClassAttrFact (optional, enum_attr, literal, or union) into an NT104 candidate if eligible."""
     if fact.kind == "optional" and fact.optional_inner is not None:
         loc_note = "in `__init__`" if fact.declared_in_init else "on class body and `__init__`"
         return NarrowingCandidate(
@@ -684,21 +705,71 @@ def _evaluate_single_attr_fact(
         )
     if has_subclasses:
         return None
+    if fact.kind == "enum_attr":
+        return _nt104_enum_attr_candidate(cls, fact, ctx)
     if fact.kind == "literal":
-        return _nt104_literal_attr_candidate(cls, fact, config)
+        return _nt104_literal_attr_candidate(cls, fact, ctx)
     if fact.kind == "union":
         return _nt104_union_attr_candidate(cls, fact)
     return None
 
 
+def _nt104_enum_attr_candidate(
+    cls: ClassInfo,
+    fact: ClassAttrFact,
+    ctx: _RuleEvalContext,
+) -> NarrowingCandidate | None:
+    """Build an NT104 candidate when a str/int class attribute is only assigned StrEnum/IntEnum members."""
+    if fact.primitive_kind is None or not fact.observed_enum_attrs:
+        return None
+    cls_names = {cls_name for cls_name, _member in fact.observed_enum_attrs}
+    if len(cls_names) != 1:
+        return None
+    enum_name = next(iter(cls_names))
+    enum_cls = _in_scope_enums(cls.module_name, ctx.index).get(enum_name)
+    if enum_cls is None or enum_cls.enum_kind != fact.primitive_kind:
+        return None
+    if not all(member in enum_cls.enum_members for _cls, member in fact.observed_enum_attrs):
+        return None
+    is_attr_private = fact.name.startswith("_") or cls.is_private
+    return NarrowingCandidate(
+        code=RuleCode.NT104,
+        tier=Tier.LOCAL,
+        file=cls.file,
+        line=fact.line,
+        col=fact.col,
+        symbol=cls.qualname,
+        target_kind=TargetKind.ATTRIBUTE,
+        target_name=fact.name,
+        current_type=fact.annotation_str,
+        suggested_type=enum_name,
+        needs_literal_import=False,
+        message=(
+            f"Attribute `{cls.name}.{fact.name}` is `{fact.annotation_str}`, "
+            f"but is only assigned `{enum_name}` enum members across class methods"
+        ),
+        evidence=[
+            EvidenceItem(
+                kind="class_attr_enum_members",
+                detail=f"All assignments to `self.{fact.name}` use members of `{enum_name}`",
+                file=cls.file,
+                line=fact.line,
+            )
+        ],
+        score=score_tier1_always_initialized_attr(is_private=is_attr_private),
+        is_public=not is_attr_private,
+    )
+
+
 def _nt104_literal_attr_candidate(
     cls: ClassInfo,
     fact: ClassAttrFact,
-    config: NarrowerConfig,
+    ctx: _RuleEvalContext,
 ) -> NarrowingCandidate | None:
     """Build an NT104 candidate for a class attribute only assigned constant str/int literals."""
     if fact.primitive_kind is None:
         return None
+    config = ctx.config
     matching = filter_literals_by_kind(set(fact.observed_literals), fact.primitive_kind)
     if (
         len(matching) != len(fact.observed_literals)
@@ -715,7 +786,22 @@ def _nt104_literal_attr_candidate(
     ):
         return None
 
-    suggested = format_literal_type(matching)
+    resolution = _resolve_literal_target(
+        matching=matching,
+        primitive_kind=fact.primitive_kind,
+        module_name=cls.module_name,
+        ctx=ctx,
+    )
+    evidence = [
+        EvidenceItem(
+            kind="class_attr_literals",
+            detail=f"All assignments to `self.{fact.name}` use literals in {resolution.display_values}",
+            file=cls.file,
+            line=fact.line,
+        )
+    ]
+    if resolution.evidence_item is not None:
+        evidence.append(resolution.evidence_item)
     return NarrowingCandidate(
         code=RuleCode.NT104,
         tier=Tier.LOCAL,
@@ -726,23 +812,18 @@ def _nt104_literal_attr_candidate(
         target_kind=TargetKind.ATTRIBUTE,
         target_name=fact.name,
         current_type=fact.annotation_str,
-        suggested_type=suggested,
-        needs_literal_import=True,
+        suggested_type=resolution.suggested_type,
+        needs_literal_import=resolution.needs_literal_import,
         message=(
             f"Attribute `{cls.name}.{fact.name}` is `{fact.annotation_str}`, "
-            f"but is only assigned {suggested} across class methods"
+            f"but is only assigned {resolution.display_values} across class methods"
+            f"{resolution.advisory_suffix}"
         ),
-        evidence=[
-            EvidenceItem(
-                kind="class_attr_literals",
-                detail=f"All assignments to `self.{fact.name}` use literals in {suggested}",
-                file=cls.file,
-                line=fact.line,
-            )
-        ],
+        evidence=evidence,
         score=score_tier1_always_initialized_attr(is_private=is_attr_private),
         is_public=not is_attr_private,
         is_single_constant=len(matching) == 1,
+        is_fixable=resolution.is_fixable,
     )
 
 
@@ -1617,10 +1698,17 @@ def _rule_nt201_callsite_literal(
         )
     )
 
-    suggested = format_literal_type(unique_lits)
+    resolution = _resolve_literal_target(
+        matching=unique_lits,
+        primitive_kind=param.primitive_kind,
+        module_name=func.module_name,
+        ctx=ctx,
+    )
     is_single = len(unique_lits) == 1
     single_hint = " (single constant across all callers)" if is_single else ""
     evidence = _build_callsite_literal_evidence(collected_counts, total_calls, notes)
+    if resolution.evidence_item is not None:
+        evidence.append(resolution.evidence_item)
 
     return NarrowingCandidate(
         code=RuleCode.NT201,
@@ -1632,16 +1720,18 @@ def _rule_nt201_callsite_literal(
         target_kind=TargetKind.PARAMETER,
         target_name=param.name,
         current_type=param.annotation_str,
-        suggested_type=suggested,
-        needs_literal_import=True,
+        suggested_type=resolution.suggested_type,
+        needs_literal_import=resolution.needs_literal_import,
         message=(
             f"Parameter `{param.name}` in `{func.name}` only receives "
-            f"{suggested} across {total_calls} call(s){single_hint}"
+            f"{resolution.display_values} across {total_calls} call(s){single_hint}"
+            f"{resolution.advisory_suffix}"
         ),
         evidence=evidence,
         score=score,
         is_public=not func.is_private,
         is_single_constant=is_single,
+        is_fixable=resolution.is_fixable,
     )
 
 
@@ -1706,18 +1796,16 @@ def _try_callsite_enum_candidate(
     )
 
 
-def _in_scope_enums(module_name: str, index: CodebaseIndex) -> dict[str, ClassInfo]:
-    """Return mapping of visible local name -> StrEnum/IntEnum ClassInfo for `module_name`."""
-    in_scope: dict[str, ClassInfo] = {
-        cls.name: cls
-        for cls in index.classes.values()
-        if cls.module_name == module_name and cls.enum_kind is not None
-    }
-    for local_name, target_qual in index.module_imports.get(module_name, {}).items():
-        target_cls = index.classes.get(target_qual)
-        if target_cls is not None and target_cls.enum_kind is not None:
-            in_scope[local_name] = target_cls
-    return in_scope
+@dataclass(frozen=True)
+class _LiteralTargetResolution:
+    """Resolved target type, fixability, and message suffix for a closed str/int literal set."""
+
+    suggested_type: str
+    display_values: str
+    is_fixable: bool
+    needs_literal_import: bool
+    advisory_suffix: str = ""
+    evidence_item: EvidenceItem | None = None
 
 
 def _rule_nt202_unused_optional_param(
@@ -1782,22 +1870,21 @@ def _rule_nt202_unused_optional_param(
 
 def _rule_nt203_structured_fields(
     cls: ClassInfo,
-    index: CodebaseIndex,
-    config: NarrowerConfig,
+    ctx: _RuleEvalContext,
 ) -> list[NarrowingCandidate]:
     """NT203: Dataclass / NamedTuple / attrs / Pydantic / TypedDict field narrowing."""
     if not cls.is_structured_model or cls.is_protocol_or_abc or not cls.fields:
         return []
-    if _class_has_subclasses(cls, index):
+    if _class_has_subclasses(cls, ctx.index):
         return []
 
     results: list[NarrowingCandidate] = []
     for fld in cls.fields:
-        stats = index.field_stats.get((cls.qualname, fld.name))
+        stats = ctx.index.field_stats.get((cls.qualname, fld.name))
         if stats is None or not stats.observations or stats.has_dynamic_star_call:
             continue
         for checker in (_check_field_not_required, _check_field_literal, _check_field_optional):
-            cand = checker(cls, fld, stats, config)
+            cand = checker(cls, fld, stats, ctx)
             if cand is not None:
                 results.append(cand)
                 break
@@ -1808,9 +1895,10 @@ def _check_field_not_required(
     cls: ClassInfo,
     fld: FieldInfo,
     stats: ParamCallStats,
-    config: NarrowerConfig,
+    ctx: _RuleEvalContext,
 ) -> NarrowingCandidate | None:
     """Check if a TypedDict `NotRequired[T]` field is always supplied across instantiations."""
+    config = ctx.config
     if not cls.is_typeddict or fld.not_required_inner is None or stats.omitted_count > 0:
         return None
     call_count = len(stats.observations)
@@ -1858,11 +1946,15 @@ def _check_field_literal(
     cls: ClassInfo,
     fld: FieldInfo,
     stats: ParamCallStats,
-    config: NarrowerConfig,
+    ctx: _RuleEvalContext,
 ) -> NarrowingCandidate | None:
-    """Check if a dataclass/NamedTuple str/int field only receives literals."""
+    """Check if a dataclass/NamedTuple str/int field only receives literals or Enum members."""
     if fld.primitive_kind is None:
         return None
+    enum_cand = _try_field_enum_candidate(cls, fld, stats, ctx)
+    if enum_cand is not None:
+        return enum_cand
+    config = ctx.config
     counts = _collect_literal_counts(
         stats=stats,
         expected_kind=fld.primitive_kind,
@@ -1893,9 +1985,17 @@ def _check_field_literal(
             param_name=fld.name,
         )
     )
-    suggested = format_literal_type(unique_lits)
+    resolution = _resolve_literal_target(
+        matching=unique_lits,
+        primitive_kind=fld.primitive_kind,
+        module_name=cls.module_name,
+        ctx=ctx,
+    )
     is_single = len(unique_lits) == 1
     single_hint = " (single constant across all instantiations)" if is_single else ""
+    evidence = _build_callsite_literal_evidence(counts, total_calls, notes)
+    if resolution.evidence_item is not None:
+        evidence.append(resolution.evidence_item)
     return NarrowingCandidate(
         code=RuleCode.NT203,
         tier=Tier.WHOLE_REPO,
@@ -1906,26 +2006,216 @@ def _check_field_literal(
         target_kind=TargetKind.ATTRIBUTE,
         target_name=fld.name,
         current_type=fld.annotation_str,
-        suggested_type=suggested,
-        needs_literal_import=True,
+        suggested_type=resolution.suggested_type,
+        needs_literal_import=resolution.needs_literal_import,
         message=(
             f"Field `{cls.name}.{fld.name}` only receives "
-            f"{suggested} across {total_calls} instantiation(s){single_hint}"
+            f"{resolution.display_values} across {total_calls} instantiation(s){single_hint}"
+            f"{resolution.advisory_suffix}"
         ),
-        evidence=_build_callsite_literal_evidence(counts, total_calls, notes),
+        evidence=evidence,
         score=score,
         is_public=not cls.is_private,
         is_single_constant=is_single,
+        is_fixable=resolution.is_fixable,
     )
+
+
+def _resolve_literal_target(
+    *,
+    matching: set[ExtractedLiteral],
+    primitive_kind: TypingLiteral["str", "int"],
+    module_name: str,
+    ctx: _RuleEvalContext,
+) -> _LiteralTargetResolution:
+    """Resolve closed str/int literal values according to `literal_style`, `use_strenum`, and `use_intenum`."""
+    if ctx.config.literal_style == "literal":
+        suggested = format_literal_type(matching)
+        return _LiteralTargetResolution(
+            suggested_type=suggested,
+            display_values=suggested,
+            is_fixable=True,
+            needs_literal_import=True,
+        )
+
+    values_str = format_literal_values(matching)
+    preferred_base = _preferred_enum_base(primitive_kind, ctx.config)
+    matched_enum = _find_matching_in_scope_enum(
+        module_name=module_name,
+        primitive_kind=primitive_kind,
+        matching=matching,
+        index=ctx.index,
+        preferred_base=preferred_base,
+    )
+    if matched_enum is not None:
+        return _LiteralTargetResolution(
+            suggested_type=matched_enum,
+            display_values=f"({values_str})",
+            is_fixable=False,
+            needs_literal_import=False,
+            advisory_suffix=f"; consider using existing enum `{matched_enum}`",
+            evidence_item=EvidenceItem(
+                kind="enum_style",
+                detail=f"Matches existing in-scope enum `{matched_enum}` for ({values_str})",
+            ),
+        )
+
+    article = "an" if preferred_base[0] in {"A", "E", "I", "O", "U"} else "a"
+    return _LiteralTargetResolution(
+        suggested_type=f"{preferred_base}({values_str})",
+        display_values=f"({values_str})",
+        is_fixable=False,
+        needs_literal_import=False,
+        advisory_suffix=f"; consider defining {article} `{preferred_base}`",
+        evidence_item=EvidenceItem(
+            kind="enum_style",
+            detail=f"`literal-style = enum` prefers `{preferred_base}` over `Literal[...]`",
+        ),
+    )
+
+
+def _preferred_enum_base(
+    primitive_kind: TypingLiteral["str", "int"],
+    config: NarrowerConfig,
+) -> str:
+    """Return the preferred enum base class name ('StrEnum', 'IntEnum', or 'Enum')."""
+    if primitive_kind == "str":
+        return "StrEnum" if config.use_strenum else "Enum"
+    return "IntEnum" if config.use_intenum else "Enum"
+
+
+def _find_matching_in_scope_enum(
+    *,
+    module_name: str,
+    primitive_kind: TypingLiteral["str", "int"],
+    matching: set[ExtractedLiteral],
+    index: CodebaseIndex,
+    preferred_base: str,
+) -> str | None:
+    """Return a unique in-scope enum name whose member values exactly match `matching`."""
+    in_scope = _in_scope_all_enums(module_name, index)
+    typed_matches = [
+        name
+        for name, cls in sorted(in_scope.items())
+        if cls.enum_kind == primitive_kind and cls.enum_values == matching
+    ]
+    plain_matches = [
+        name
+        for name, cls in sorted(in_scope.items())
+        if cls.plain_enum_kind == primitive_kind and cls.enum_values == matching
+    ]
+    primary, fallback = (
+        (plain_matches, typed_matches)
+        if preferred_base == "Enum"
+        else (typed_matches, plain_matches)
+    )
+    if len(primary) == 1:
+        return primary[0]
+    if not primary and len(fallback) == 1:
+        return fallback[0]
+    return None
+
+
+def _in_scope_all_enums(module_name: str, index: CodebaseIndex) -> dict[str, ClassInfo]:
+    """Return mapping of visible local name -> any str/int Enum ClassInfo for `module_name`."""
+    in_scope: dict[str, ClassInfo] = {
+        cls.name: cls
+        for cls in index.classes.values()
+        if cls.module_name == module_name
+        and (cls.enum_kind is not None or cls.plain_enum_kind is not None)
+    }
+    for local_name, target_qual in index.module_imports.get(module_name, {}).items():
+        target_cls = index.classes.get(target_qual)
+        if target_cls is not None and (
+            target_cls.enum_kind is not None or target_cls.plain_enum_kind is not None
+        ):
+            in_scope[local_name] = target_cls
+    return in_scope
+
+
+def _try_field_enum_candidate(
+    cls: ClassInfo,
+    fld: FieldInfo,
+    stats: ParamCallStats,
+    ctx: _RuleEvalContext,
+) -> NarrowingCandidate | None:
+    """Narrow a str/int structured field to an in-scope StrEnum/IntEnum when all writes use its members."""
+    if fld.has_default:
+        return None
+    enum_quals = {obs.enum_qualname for obs in stats.observations}
+    if len(enum_quals) != 1 or None in enum_quals:
+        return None
+    target_qual = next(iter(enum_quals))
+    in_scope = _in_scope_enums(cls.module_name, ctx.index)
+    visible_matches = [
+        name
+        for name, enum_cls in sorted(in_scope.items())
+        if enum_cls.qualname == target_qual and enum_cls.enum_kind == fld.primitive_kind
+    ]
+    if len(visible_matches) != 1:
+        return None
+    enum_name = visible_matches[0]
+    total_calls = len(stats.observations) + stats.omitted_count
+    score, notes = score_tier2_unused_optional_param(
+        OptionalParamScoreContext(
+            is_private=cls.is_private,
+            closed_world=ctx.config.closed_world,
+            call_count=total_calls,
+            min_call_sites=ctx.config.min_call_sites,
+            only_test_callers=all(o.is_test_caller for o in stats.observations),
+            has_none_default=False,
+        )
+    )
+    return NarrowingCandidate(
+        code=RuleCode.NT203,
+        tier=Tier.WHOLE_REPO,
+        file=cls.file,
+        line=fld.line,
+        col=fld.col,
+        symbol=cls.qualname,
+        target_kind=TargetKind.ATTRIBUTE,
+        target_name=fld.name,
+        current_type=fld.annotation_str,
+        suggested_type=enum_name,
+        needs_literal_import=False,
+        message=(
+            f"Field `{cls.name}.{fld.name}` only receives `{enum_name}` "
+            f"enum values across {total_calls} instantiation(s)"
+        ),
+        evidence=[
+            EvidenceItem(
+                kind="field_enum",
+                detail=f"All {total_calls} instantiation(s)/write(s) pass `{enum_name}` enum values",
+            ),
+            *(EvidenceItem(kind="score_factor", detail=note) for note in notes),
+        ],
+        score=score,
+        is_public=not cls.is_private,
+    )
+
+
+def _in_scope_enums(module_name: str, index: CodebaseIndex) -> dict[str, ClassInfo]:
+    """Return mapping of visible local name -> StrEnum/IntEnum ClassInfo for `module_name`."""
+    in_scope: dict[str, ClassInfo] = {
+        cls.name: cls
+        for cls in index.classes.values()
+        if cls.module_name == module_name and cls.enum_kind is not None
+    }
+    for local_name, target_qual in index.module_imports.get(module_name, {}).items():
+        target_cls = index.classes.get(target_qual)
+        if target_cls is not None and target_cls.enum_kind is not None:
+            in_scope[local_name] = target_cls
+    return in_scope
 
 
 def _check_field_optional(
     cls: ClassInfo,
     fld: FieldInfo,
     stats: ParamCallStats,
-    config: NarrowerConfig,
+    ctx: _RuleEvalContext,
 ) -> NarrowingCandidate | None:
     """Check if a dataclass/NamedTuple `T | None` field never receives None."""
+    config = ctx.config
     if fld.optional_inner is None:
         return None
     if fld.default_is_none and stats.omitted_count > 0:

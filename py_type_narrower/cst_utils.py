@@ -86,9 +86,14 @@ def format_union_type(members: Sequence[str]) -> str:
 
 def format_literal_type(values: set[ExtractedLiteral] | list[ExtractedLiteral]) -> str:
     """Format a set of ExtractedLiteral values as a deterministic `Literal[...]` type."""
+    return f"Literal[{format_literal_values(values)}]"
+
+
+def format_literal_values(values: set[ExtractedLiteral] | list[ExtractedLiteral]) -> str:
+    """Format a set of ExtractedLiteral values as a deterministic comma-separated string."""
     sorted_vals = sorted(set(values), key=_literal_sort_key)
     rendered = [_format_single_literal(val) for val in sorted_vals]
-    return f"Literal[{', '.join(rendered)}]"
+    return ", ".join(rendered)
 
 
 def is_definitely_non_none_expr(expr: cst.BaseExpression) -> bool:
@@ -286,7 +291,6 @@ _DICT_CONTAINER_NAMES: frozenset[str] = frozenset(
         "collections.abc.MutableMapping",
     }
 )
-
 
 _MUTABLE_SEQ_NAMES: frozenset[str] = frozenset(
     {

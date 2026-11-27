@@ -174,6 +174,24 @@ def _add_common_options(subparser: argparse.ArgumentParser) -> None:
         help="Generate named TypedDict definitions for NT109/NT206 dict narrowings",
     )
     subparser.add_argument(
+        "--literal-style",
+        choices=["literal", "enum"],
+        default=None,
+        help="Style for closed str/int value domains: 'literal' (default) or 'enum' (advisory)",
+    )
+    subparser.add_argument(
+        "--use-strenum",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Suggest StrEnum instead of plain Enum for str domains under --literal-style enum (default: true)",
+    )
+    subparser.add_argument(
+        "--use-intenum",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Suggest IntEnum instead of plain Enum for int domains under --literal-style enum (default: true)",
+    )
+    subparser.add_argument(
         "--max-literals",
         type=int,
         default=None,
@@ -240,25 +258,24 @@ def _apply_cli_overrides(config: NarrowerConfig, args: argparse.Namespace) -> No
         ("max_passes", "max_passes"),
         ("verifier", "verifier"),
         ("verify_command", "verify_command"),
+        ("closed_world", "closed_world"),
+        ("verify", "verify"),
+        ("index_project_root", "index_project_root"),
+        ("scaffold_typeddict", "scaffold_typeddict"),
+        ("literal_style", "literal_style"),
+        ("use_strenum", "use_strenum"),
+        ("use_intenum", "use_intenum"),
     )
     for arg_name, cfg_attr in direct_attrs:
         val = getattr(args, arg_name)
         if val is not None:
             setattr(config, cfg_attr, val)
-    if args.closed_world is True:
-        config.closed_world = True
-    if args.verify is True:
-        config.verify = True
     if args.select is not None:
         config.select = _parse_csv_codes(args.select)
     if args.ignore is not None:
         config.ignore = _parse_csv_codes(args.ignore)
     if args.exclude is not None:
         config.exclude.extend(args.exclude)
-    if args.index_project_root is False:
-        config.index_project_root = False
-    if args.scaffold_typeddict is True:
-        config.scaffold_typeddict = True
 
 
 def _discover_git_changed_files(

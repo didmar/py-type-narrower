@@ -372,3 +372,109 @@ class Box:
     assert (cls.line, cls.col) == (12, 6)
     assert len(cls.attr_facts) == 1
     assert (cls.attr_facts[0].line, cls.attr_facts[0].col) == (14, 8)
+
+
+def test_literal_style_config_and_cli_flags(tmp_path: Path, capsys) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        """
+[tool.py-type-narrower]
+literal-style = "enum"
+use-strenum = false
+use-intenum = false
+""",
+        encoding="utf-8",
+    )
+    cfg = load_config(tmp_path)
+    assert cfg.literal_style == "enum"
+    assert cfg.use_strenum is False
+    assert cfg.use_intenum is False
+
+    # Invalid literal-style falls back to "literal".
+    bad_dir = tmp_path / "bad_cfg"
+    bad_dir.mkdir()
+    (bad_dir / "pyproject.toml").write_text(
+        '[tool.py-type-narrower]\nliteral-style = "bogus"\n',
+        encoding="utf-8",
+    )
+    assert load_config(bad_dir).literal_style == "literal"
+
+    mod = tmp_path / "demo.py"
+    mod.write_text(
+        """def get_mode(flag: bool) -> str:
+    if flag:
+        return "fast"
+    return "safe"
+
+def get_code(flag: bool) -> int:
+    if flag:
+        return 1
+    return 2
+
+def get_name() -> str | None:
+    return "ok"
+""",
+        encoding="utf-8",
+    )
+
+    # Reads pyproject.toml (enum + plain Enum for both str and int).
+    rc = main(["check", str(mod), "--tier", "1", "--format", "json"])
+    payload = json.loads(capsys.readouterr().out)
+    assert rc == 1
+    by_sym = {c["symbol"].rsplit(".", maxsplit=1)[-1]: c for c in payload["candidates"]}
+    assert by_sym["get_mode"]["suggested_type"] == 'Enum("fast", "safe")'
+    assert by_sym["get_mode"]["is_fixable"] is False
+    assert by_sym["get_code"]["suggested_type"] == "Enum(1, 2)"
+    assert by_sym["get_code"]["is_fixable"] is False
+    assert by_sym["get_name"]["suggested_type"] == "str"
+    assert by_sym["get_name"]["is_fixable"] is True
+
+    # CLI flags override pyproject.toml back to StrEnum + IntEnum.
+    rc_override = main(
+        [
+            "check",
+            str(mod),
+            "--tier",
+            "1",
+            "--literal-style",
+            "enum",
+            "--use-strenum",
+            "--use-intenum",
+            "--format",
+            "json",
+        ]
+    )
+    payload_override = json.loads(capsys.readouterr().out)
+    assert rc_override == 1
+    by_sym_override = {
+        c["symbol"].rsplit(".", maxsplit=1)[-1]: c for c in payload_override["candidates"]
+    }
+    assert by_sym_override["get_mode"]["suggested_type"] == 'StrEnum("fast", "safe")'
+    assert by_sym_override["get_code"]["suggested_type"] == "IntEnum(1, 2)"
+
+    # `--no-use-intenum` overrides only int back to plain Enum.
+    rc_mixed = main(
+        [
+            "check",
+            str(mod),
+            "--tier",
+            "1",
+            "--use-strenum",
+            "--no-use-intenum",
+            "--format",
+            "json",
+        ]
+    )
+    payload_mixed = json.loads(capsys.readouterr().out)
+    assert rc_mixed == 1
+    by_sym_mixed = {c["symbol"].rsplit(".", maxsplit=1)[-1]: c for c in payload_mixed["candidates"]}
+    assert by_sym_mixed["get_mode"]["suggested_type"] == 'StrEnum("fast", "safe")'
+    assert by_sym_mixed["get_code"]["suggested_type"] == "Enum(1, 2)"
+
+    # `fix` applies fixable NT102 but leaves advisory enum NT103 candidates untouched.
+    rc_fix = main(["fix", str(mod), "--tier", "1"])
+    _ = capsys.readouterr()
+    assert rc_fix == 0
+    rewritten = mod.read_text(encoding="utf-8")
+    assert "def get_mode(flag: bool) -> str:" in rewritten
+    assert "def get_code(flag: bool) -> int:" in rewritten
+    assert "def get_name() -> str:" in rewritten
