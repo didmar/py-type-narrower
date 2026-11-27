@@ -2089,7 +2089,7 @@ def _resolve_literal_target(
 def _preferred_enum_base(
     primitive_kind: TypingLiteral["str", "int"],
     config: NarrowerConfig,
-) -> str:
+) -> TypingLiteral["Enum", "IntEnum", "StrEnum"]:
     """Return the preferred enum base class name ('StrEnum', 'IntEnum', or 'Enum')."""
     if primitive_kind == "str":
         return "StrEnum" if config.use_strenum else "Enum"
@@ -2102,7 +2102,7 @@ def _find_matching_in_scope_enum(
     primitive_kind: TypingLiteral["str", "int"],
     matching: set[ExtractedLiteral],
     index: CodebaseIndex,
-    preferred_base: str,
+    preferred_base: TypingLiteral["Enum", "IntEnum", "StrEnum"],
 ) -> str | None:
     """Return a unique in-scope enum name whose member values exactly match `matching`."""
     in_scope = _in_scope_all_enums(module_name, index)
