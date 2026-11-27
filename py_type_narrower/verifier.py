@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
+    from typing import Literal
 
 from py_type_narrower.models import (
     CheckerDiagnostic,
@@ -283,9 +284,9 @@ class MypyAdapter:
 class PyrightAdapter:
     """Soundness verifier backend powered by `pyright` or `basedpyright`."""
 
-    def __init__(self, executable: str = "pyright") -> None:
+    def __init__(self, executable: Literal["basedpyright", "pyright"] = "pyright") -> None:
         """Initialize the adapter with the pyright or basedpyright binary name."""
-        self.name = executable
+        self.name: str = executable
 
     def is_available(self) -> bool:
         """Return True if the pyright executable is on PATH."""

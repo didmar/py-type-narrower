@@ -94,9 +94,7 @@ def score_tier1_unused_optional_return(*, is_private: bool) -> int:
 
 def score_tier1_literal_return(*, is_private: bool, closed_world: bool) -> int:
     """Score NT103 literal return type narrowing."""
-    if is_private or closed_world:
-        return 90
-    return 80
+    return 90 if (is_private or closed_world) else 80
 
 
 def score_tier1_always_initialized_attr(*, is_private: bool) -> int:
