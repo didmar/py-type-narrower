@@ -872,14 +872,14 @@ class Job:
     kind: str
     retries: int
 
-def _dispatch(tag: str, level: int, dry_run: bool) -> None:
-    _ = (tag, level, dry_run)
+def _dispatch(tag: str, level: int, dry_run: bool, line: int) -> None:
+    _ = (tag, level, dry_run, line)
 
 def caller() -> None:
     Job("batch", 1)
     Job("stream", 2)
-    _dispatch("a", 10, True)
-    _dispatch("b", 20, True)
+    _dispatch("a", 10, True, 0)
+    _dispatch("b", 20, True, 0)
 """
     mod = tmp_path / "enum_style.py"
     mod.write_text(code, encoding="utf-8")
@@ -931,6 +931,13 @@ def caller() -> None:
     # NT205 constant bool is unaffected by literal_style="enum".
     assert by_key[("_dispatch", "dry_run", RuleCode.NT205)].suggested_type == "Literal[True]"
     assert by_key[("_dispatch", "dry_run", RuleCode.NT205)].is_fixable is True
+
+    # Single-constant int/str under literal_style="enum" stays advisory without suggesting a new enum.
+    single_line = by_key[("_dispatch", "line", RuleCode.NT201)]
+    assert single_line.suggested_type == "Literal[0]"
+    assert single_line.is_fixable is False
+    assert "consider defining" not in single_line.message
+    assert "only receives 0 across 2 call(s)" in single_line.message
 
     # Advisory enum candidates must not modify source during rewrite.
     non_bool_cands = [c for c in cands_both if c.code != RuleCode.NT205]

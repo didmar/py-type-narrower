@@ -2060,6 +2060,18 @@ def _resolve_literal_target(
             ),
         )
 
+    if len(matching) == 1:
+        return _LiteralTargetResolution(
+            suggested_type=format_literal_type(matching),
+            display_values=values_str,
+            is_fixable=False,
+            needs_literal_import=False,
+            evidence_item=EvidenceItem(
+                kind="enum_style",
+                detail="Single constant value; not suggesting a new enum under `literal-style = enum`",
+            ),
+        )
+
     article = "an" if preferred_base[0] in {"A", "E", "I", "O", "U"} else "a"
     return _LiteralTargetResolution(
         suggested_type=f"{preferred_base}({values_str})",
