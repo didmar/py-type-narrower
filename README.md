@@ -141,6 +141,7 @@ verify = true
 verifier = "ty"
 select = ["NT101", "NT102", "NT103", "NT104", "NT105", "NT106", "NT107", "NT108", "NT109", "NT201", "NT202", "NT203", "NT204", "NT205", "NT206"]
 ignore = []
+extend-exclude = []  # appends to default excludes (.git, .venv, __pycache__, etc.); `exclude` replaces them
 ```
 
 ### Inline Ignores

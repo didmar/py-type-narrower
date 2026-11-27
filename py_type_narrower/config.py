@@ -136,6 +136,8 @@ def _apply_collection_options(cfg: NarrowerConfig, section: dict[str, object]) -
         cfg.ignore = _parse_rule_codes(ignore_raw)
     if isinstance(exclude_raw := section.get("exclude"), list):
         cfg.exclude = [item for item in exclude_raw if isinstance(item, str)]
+    if isinstance(extend_exclude_raw := section.get("extend-exclude"), list):
+        cfg.exclude.extend(item for item in extend_exclude_raw if isinstance(item, str))
 
 
 def _parse_rule_codes(raw_codes: list[object]) -> set[RuleCode]:
