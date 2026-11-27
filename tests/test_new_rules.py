@@ -610,8 +610,9 @@ def caller() -> None:
 
 def test_nt104_extends_to_literal_and_union_class_attributes(tmp_path: Path) -> None:
     code = """class Job:
-    def __init__(self) -> None:
+    def __init__(self, fast: bool = False) -> None:
         self.state: str = "idle"
+        self.mode: str = "fast" if fast else "safe"
         self._kind: str = "batch"
         self.title: str = ""
         self.result: int | str | bytes = 0
@@ -629,15 +630,17 @@ def test_nt104_extends_to_literal_and_union_class_attributes(tmp_path: Path) -> 
     cands = run_rules(index, NarrowerConfig(max_tier=1))
     nt104 = {c.target_name: c for c in cands if c.code == RuleCode.NT104}
 
-    # Public multi-state FSM (`state`), private literal (`_kind`), and unused-branch union (`result`)
-    # are narrowed; public single-sentinel `title: str = ""` is skipped in open-world mode.
-    assert set(nt104.keys()) == {"state", "_kind", "result"}
+    # Public multi-state FSM (`state`), ternary literal (`mode`), private literal (`_kind`), and
+    # unused-branch union (`result`) are narrowed; public single-sentinel `title: str = ""` is skipped.
+    assert set(nt104.keys()) == {"state", "mode", "_kind", "result"}
     assert nt104["state"].suggested_type == 'Literal["done", "idle", "running"]'
+    assert nt104["mode"].suggested_type == 'Literal["fast", "safe"]'
     assert nt104["_kind"].suggested_type == 'Literal["batch"]'
     assert nt104["result"].suggested_type == "int | str"
 
     rewritten = rewrite_module_source(code, list(nt104.values()))
     assert '        self.state: Literal["done", "idle", "running"] = "idle"' in rewritten
+    assert '        self.mode: Literal["fast", "safe"] = "fast" if fast else "safe"' in rewritten
     assert '        self._kind: Literal["batch"] = "batch"' in rewritten
     assert "        self.result: int | str = 0" in rewritten
     assert '        self.title: str = ""' in rewritten

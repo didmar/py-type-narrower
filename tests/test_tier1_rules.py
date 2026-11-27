@@ -162,9 +162,11 @@ def exit_code(ok: bool) -> int:
 """
     cands = _analyze_snippet(tmp_path, code)
     nt103 = {c.symbol.rsplit(".", maxsplit=1)[-1]: c for c in cands if c.code == RuleCode.NT103}
-    assert set(nt103.keys()) == {"_status"}
+    assert set(nt103.keys()) == {"_status", "exit_code"}
     assert nt103["_status"].suggested_type == 'Literal["err", "ok"]'
     assert nt103["_status"].score == 90
+    assert nt103["exit_code"].suggested_type == "Literal[0, 1]"
+    assert nt103["exit_code"].score == 80
 
 
 def test_data_model_dunders_skipped_but_api_dunders_analyzed(tmp_path: Path) -> None:

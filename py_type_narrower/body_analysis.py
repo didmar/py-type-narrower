@@ -509,13 +509,20 @@ class _ReturnCollector(cst.CSTVisitor):
         self._record_non_none_dict(node.value)
         self._record_const_str_dict(node.value)
         self._record_enum_attr_return(node.value)
+        self._record_literal_return(node.value)
+        return False
 
-        lit = extract_literal(node.value)
+    def _record_literal_return(self, expr: cst.BaseExpression) -> None:
+        """Collect literal return values, unwrapping conditional ternary expressions."""
+        if isinstance(expr, cst.IfExp):
+            self._record_literal_return(expr.body)
+            self._record_literal_return(expr.orelse)
+            return
+        lit = extract_literal(expr)
         if lit is not None:
             self.returned_literals.add(lit)
         else:
             self.has_non_literal_return = True
-        return False
 
     def _record_non_none_seq(self, expr: cst.BaseExpression) -> None:
         """Track whether every return is a sequence/set/tuple literal/comp with non-None items."""

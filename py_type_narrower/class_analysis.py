@@ -447,17 +447,28 @@ def _record_attr_write(
     summary.has_write = True
     if not _expr_is_non_none(value, non_none_names, known_class_names):
         summary.disqualified_non_none = True
-    lit = extract_literal(value)
-    if lit is not None:
-        summary.literals.add(lit)
-    else:
-        summary.has_non_literal = True
+    _record_literal_write(summary, value)
     _record_enum_attr_write(summary, value)
     inferred = _infer_attr_expr_type(value, local_types, known_class_names)
     if inferred is None:
         summary.has_unknown_type = True
     else:
         summary.observed_types.add(inferred)
+
+
+def _record_literal_write(summary: _AttrWriteSummary, expr: cst.BaseExpression) -> None:
+    """Collect literal values assigned to a class attribute, unwrapping ternary expressions."""
+    if summary.has_non_literal:
+        return
+    if isinstance(expr, cst.IfExp):
+        _record_literal_write(summary, expr.body)
+        _record_literal_write(summary, expr.orelse)
+        return
+    lit = extract_literal(expr)
+    if lit is not None:
+        summary.literals.add(lit)
+    else:
+        summary.has_non_literal = True
 
 
 def _record_enum_attr_write(summary: _AttrWriteSummary, expr: cst.BaseExpression) -> None:
