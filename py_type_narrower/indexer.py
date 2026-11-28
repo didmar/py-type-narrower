@@ -9,9 +9,13 @@ import os
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
 from typing import Literal as TypingLiteral
 
 import libcst as cst
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 from py_type_narrower.body_analysis import (
     BodyAnalysisContext,
@@ -1797,6 +1801,9 @@ class _CallSiteCollector(cst.CSTVisitor):
                     self._bind_unknown_target(elem.value)
 
     def visit_Call(self, node: cst.Call) -> bool:  # noqa: N802
+        if self._handle_partial_call(node):
+            return True
+
         target_fn, is_bound_call = self._resolve_call_target(node.func)
         if target_fn is not None:
             if not self.ctx.is_test_file:
@@ -1804,13 +1811,44 @@ class _CallSiteCollector(cst.CSTVisitor):
                     target_fn.qualname, ReturnUseStats()
                 )
                 use_stats.total_calls += 1
-            self._bind_call_arguments(target_fn, node, 0, is_bound=is_bound_call)
+            self._bind_call_arguments(target_fn, node.args, is_bound=is_bound_call)
             return True
 
         target_cls = self._resolve_structured_class_target(node.func)
         if target_cls is not None:
-            self._bind_field_arguments(target_cls, node, 0)
+            self._bind_field_arguments(target_cls, node.args)
         return True
+
+    def _handle_partial_call(self, node: cst.Call) -> bool:
+        """Record bound arguments from `functools.partial(target, *args, **kwargs)`."""
+        if not self._is_partial_callee(node.func) or not node.args:
+            return False
+        first = node.args[0]
+        if first.keyword is not None or first.star != "":
+            return False
+        bound_args = node.args[1:]
+        target_fn, is_bound_call = self._resolve_call_target(first.value)
+        if target_fn is not None:
+            self._bind_call_arguments(
+                target_fn, bound_args, is_bound=is_bound_call, record_omitted=False
+            )
+            return True
+        target_cls = self._resolve_structured_class_target(first.value)
+        if target_cls is not None:
+            self._bind_field_arguments(target_cls, bound_args, record_omitted=False)
+            return True
+        return False
+
+    def _is_partial_callee(self, func_expr: cst.BaseExpression) -> bool:
+        """Return True if `func_expr` refers to `functools.partial`."""
+        if isinstance(func_expr, cst.Name):
+            return self.ctx.imports.get(func_expr.value) == "functools.partial"
+        if isinstance(func_expr, cst.Attribute) and isinstance(func_expr.value, cst.Name):
+            return (
+                func_expr.attr.value == "partial"
+                and self.ctx.module_imports.get(func_expr.value.value) == "functools"
+            )
+        return False
 
     def _resolve_expr_source_func(
         self,
@@ -1980,21 +2018,21 @@ class _CallSiteCollector(cst.CSTVisitor):
                 return cls
         return None
 
-    def _bind_field_arguments(self, target: ClassInfo, call: cst.Call, line: int) -> None:
+    def _bind_field_arguments(
+        self,
+        target: ClassInfo,
+        args: Sequence[cst.Arg],
+        *,
+        record_omitted: bool = True,
+    ) -> None:
         """Bind constructor call arguments onto structured-model fields."""
-        if (
-            target.is_typeddict
-            and len(call.args) == 1
-            and call.args[0].keyword is None
-            and call.args[0].star == ""
-            and isinstance(call.args[0].value, cst.Dict)
-        ):
-            self._bind_typeddict_literal(target, call.args[0].value, line)
+        if record_omitted and _is_single_typeddict_dict_arg(target, args):
+            dict_expr = args[0].value
+            if isinstance(dict_expr, cst.Dict):
+                self._bind_typeddict_literal(target, dict_expr, 0)
             return
         fields = target.fields
-        pos_fields = [f for f in fields if not f.is_kw_only]
-        by_name = {f.name: f for f in fields}
-        if any(arg.star in {"*", "**"} for arg in call.args):
+        if any(arg.star in {"*", "**"} for arg in args):
             for f in fields:
                 stats = self.index.field_stats.setdefault(
                     (target.qualname, f.name), ParamCallStats()
@@ -2002,34 +2040,42 @@ class _CallSiteCollector(cst.CSTVisitor):
                 stats.has_dynamic_star_call = True
             return
 
+        bound = self._record_bound_field_args(target, fields, args)
+        if record_omitted:
+            for fld in fields:
+                if fld.name not in bound:
+                    stats = self.index.field_stats.setdefault(
+                        (target.qualname, fld.name), ParamCallStats()
+                    )
+                    stats.omitted_count += 1
+
+    def _record_bound_field_args(
+        self,
+        target: ClassInfo,
+        fields: list[FieldInfo],
+        args: Sequence[cst.Arg],
+    ) -> set[str]:
+        """Record positional and keyword arguments onto structured-model fields."""
+        pos_fields = [f for f in fields if not f.is_kw_only]
+        by_name = {f.name: f for f in fields}
         bound: set[str] = set()
         pos_idx = 0
-        for arg in call.args:
+        for arg in args:
+            field_name: str | None = None
             if arg.keyword is not None:
-                kw_name = arg.keyword.value
-                if kw_name in by_name:
-                    bound.add(kw_name)
-                    stats = self.index.field_stats.setdefault(
-                        (target.qualname, kw_name), ParamCallStats()
-                    )
-                    stats.observations.append(self._classify_arg_expr(arg.value, line))
-                    self._record_sink_flow(arg.value, "field", target.qualname, kw_name)
+                if arg.keyword.value in by_name:
+                    field_name = arg.keyword.value
             elif pos_idx < len(pos_fields):
-                fld = pos_fields[pos_idx]
+                field_name = pos_fields[pos_idx].name
                 pos_idx += 1
-                bound.add(fld.name)
+            if field_name is not None:
+                bound.add(field_name)
                 stats = self.index.field_stats.setdefault(
-                    (target.qualname, fld.name), ParamCallStats()
+                    (target.qualname, field_name), ParamCallStats()
                 )
-                stats.observations.append(self._classify_arg_expr(arg.value, line))
-                self._record_sink_flow(arg.value, "field", target.qualname, fld.name)
-
-        for fld in fields:
-            if fld.name not in bound:
-                stats = self.index.field_stats.setdefault(
-                    (target.qualname, fld.name), ParamCallStats()
-                )
-                stats.omitted_count += 1
+                stats.observations.append(self._classify_arg_expr(arg.value, 0))
+                self._record_sink_flow(arg.value, "field", target.qualname, field_name)
+        return bound
 
     def _record_var_value(
         self,
@@ -2203,20 +2249,17 @@ class _CallSiteCollector(cst.CSTVisitor):
     def _bind_call_arguments(
         self,
         target: FunctionInfo,
-        call: cst.Call,
-        line: int,
+        args: Sequence[cst.Arg],
         *,
         is_bound: bool,
+        record_omitted: bool = True,
     ) -> None:
         """Bind positional and keyword call arguments onto target function parameters."""
         params = target.parameters
         if is_bound and target.is_method and not target.is_staticmethod and params:
             params = params[1:]  # Skip self / cls
 
-        pos_params = [p for p in params if p.kind in {"posonly", "regular"}]
-        by_name = {p.name: p for p in params}
-        has_star = any(arg.star in {"*", "**"} for arg in call.args)
-        if has_star:
+        if any(arg.star in {"*", "**"} for arg in args):
             for p in params:
                 stats = self.index.call_stats.setdefault(
                     (target.qualname, p.name), ParamCallStats()
@@ -2224,26 +2267,38 @@ class _CallSiteCollector(cst.CSTVisitor):
                 stats.has_dynamic_star_call = True
             return
 
+        bound_params = self._record_bound_call_args(target, params, args)
+        if record_omitted:
+            for param in params:
+                if param.name not in bound_params:
+                    stats = self.index.call_stats.setdefault(
+                        (target.qualname, param.name), ParamCallStats()
+                    )
+                    stats.omitted_count += 1
+
+    def _record_bound_call_args(
+        self,
+        target: FunctionInfo,
+        params: list[ParamInfo],
+        args: Sequence[cst.Arg],
+    ) -> set[str]:
+        """Record positional and keyword arguments onto target function parameters."""
+        pos_params = [p for p in params if p.kind in {"posonly", "regular"}]
+        by_name = {p.name: p for p in params}
         bound_params: set[str] = set()
         pos_idx = 0
-        for arg in call.args:
+        for arg in args:
+            param_name: str | None = None
             if arg.keyword is not None:
-                kw_name = arg.keyword.value
-                if kw_name in by_name:
-                    bound_params.add(kw_name)
-                    self._record_arg_observation(target.qualname, kw_name, arg.value, line)
+                if arg.keyword.value in by_name:
+                    param_name = arg.keyword.value
             elif pos_idx < len(pos_params):
-                param = pos_params[pos_idx]
+                param_name = pos_params[pos_idx].name
                 pos_idx += 1
-                bound_params.add(param.name)
-                self._record_arg_observation(target.qualname, param.name, arg.value, line)
-
-        for param in params:
-            if param.name not in bound_params:
-                stats = self.index.call_stats.setdefault(
-                    (target.qualname, param.name), ParamCallStats()
-                )
-                stats.omitted_count += 1
+            if param_name is not None:
+                bound_params.add(param_name)
+                self._record_arg_observation(target.qualname, param_name, arg.value, 0)
+        return bound_params
 
     def _record_arg_observation(
         self,
@@ -2587,6 +2642,17 @@ class _CallSiteCollector(cst.CSTVisitor):
             self.ctx.imports.get(expr.func.value, ""),
         }
         return any(c in self.index.classes for c in cls_candidates)
+
+
+def _is_single_typeddict_dict_arg(target: ClassInfo, args: Sequence[cst.Arg]) -> bool:
+    """Return True if `args` is a single positional dict literal for a TypedDict call."""
+    return (
+        target.is_typeddict
+        and len(args) == 1
+        and args[0].keyword is None
+        and args[0].star == ""
+        and isinstance(args[0].value, cst.Dict)
+    )
 
 
 def _collect_class_self_attr_types(cls_node: cst.ClassDef) -> dict[str, str]:

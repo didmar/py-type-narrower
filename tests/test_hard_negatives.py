@@ -837,3 +837,30 @@ def caller() -> None:
     assert nt204[0].drop_none_default is False
     # `CallInfo[str](None)` passes None to `value`, so NT203 must NOT drop `None`!
     assert not any(c.code == RuleCode.NT203 and c.target_name == "value" for c in cands)
+
+
+def test_functools_partial_bound_arguments_are_indexed(tmp_path: Path) -> None:
+    code = """from functools import partial
+
+class Style:
+    @classmethod
+    def null(cls) -> "Style":
+        return cls()
+
+class Console:
+    def get_style(self, name: str, default: Style | str | None = None) -> Style:
+        _ = (name, default)
+        return Style()
+
+def use_console(console: Console) -> None:
+    console.get_style("bold", default="none")
+    console.get_style("dim", default="none")
+    fn = partial(console.get_style, default=Style.null())
+    _ = fn
+"""
+    cands = _run_on_code(tmp_path, code, max_tier=2, closed_world=True)
+    # `partial(console.get_style, default=Style.null())` binds `Style`, so NT204 must NOT drop `Style`!
+    assert not any(
+        c.code == RuleCode.NT204 and c.target_name == "default" and "Style" not in c.suggested_type
+        for c in cands
+    )
