@@ -676,3 +676,132 @@ def entry(raw: str) -> None:
     assert "guarded_target" not in nt101_fns
     assert "ping_mismatch" not in nt101_fns
     assert "pong_mismatch" not in nt101_fns
+
+
+def test_nt103_suppresses_open_domain_sinks_and_numeric_scalar_uses(tmp_path: Path) -> None:
+    code = """from dataclasses import dataclass
+
+@dataclass
+class Candidate:
+    score: int
+
+def score_a(priv: bool) -> int:
+    return 95 if priv else 90
+
+def score_b(priv: bool) -> int:
+    return 88 if priv else 80
+
+def score_ordered(priv: bool) -> int:
+    return 92 if priv else 85
+
+def score_arith(priv: bool) -> int:
+    return 10 if priv else 20
+
+def open_str_tag(flag: bool) -> str:
+    return "fast" if flag else "slow"
+
+def closed_str_kind(flag: bool) -> str:
+    return "json" if flag else "yaml"
+
+def checked_str_kind(flag: bool) -> str:
+    return "alpha" if flag else "beta"
+
+def escaped_str_kind(flag: bool) -> str:
+    return "left" if flag else "right"
+
+def concat_str_prefix(flag: bool) -> str:
+    return "pre_" if flag else "alt_"
+
+def open_param_sink(tag: str) -> None:
+    print(tag)
+
+def closed_param_sink(kind: str) -> None:
+    if kind == "json":
+        print("j")
+
+def caller(dyn_score: int, dyn_tag: str, threshold: int) -> str:
+    Candidate(score=score_a(True))
+    s = score_b(False)
+    Candidate(score=s)
+    Candidate(score=dyn_score)
+
+    if score_ordered(True) < threshold:
+        print("low")
+    total = 0
+    total += score_arith(False)
+    _ = total + 1
+
+    open_param_sink(open_str_tag(True))
+    open_param_sink(dyn_tag)
+
+    closed_param_sink(closed_str_kind(True))
+
+    c = checked_str_kind(True)
+    open_param_sink(c)
+    if c == "alpha":
+        print("hit")
+
+    _ = concat_str_prefix(True) + "name"
+    return escaped_str_kind(True)
+"""
+    cands = _run_on_code(tmp_path, code, max_tier=1)
+    nt103_fns = {c.symbol.rsplit(".", maxsplit=1)[-1] for c in cands if c.code == RuleCode.NT103}
+
+    # Suppressed by Rule 1 (open-domain dataclass field or param sink) and Rule 2 (ordering/arithmetic).
+    assert "score_a" not in nt103_fns
+    assert "score_b" not in nt103_fns
+    assert "score_ordered" not in nt103_fns
+    assert "score_arith" not in nt103_fns
+    assert "open_str_tag" not in nt103_fns
+
+    # Preserved: closed sink, categorical equality check, return escape, and str concatenation.
+    assert "closed_str_kind" in nt103_fns
+    assert "checked_str_kind" in nt103_fns
+    assert "escaped_str_kind" in nt103_fns
+    assert "concat_str_prefix" in nt103_fns
+
+
+def test_nt103_open_sink_many_literals_and_test_callers_ignored(tmp_path: Path) -> None:
+    prod = tmp_path / "prod.py"
+    prod.write_text(
+        """def p1(f: bool) -> int:
+    return 1 if f else 2
+
+def p2(f: bool) -> int:
+    return 3 if f else 4
+
+def sink(x: int) -> None:
+    print(x)
+
+def run() -> None:
+    sink(p1(True))
+    sink(p2(False))
+""",
+        encoding="utf-8",
+    )
+    tests_dir = tmp_path / "tests"
+    tests_dir.mkdir()
+    test_file = tests_dir / "test_prod.py"
+    test_file.write_text(
+        """from prod import p1
+
+def test_p1() -> None:
+    assert p1(True) == 1
+    assert p1(False) < 10
+""",
+        encoding="utf-8",
+    )
+    index = index_files([prod, test_file], project_root=tmp_path)
+    # With max_literals=3, sink receives 4 distinct literals {1, 2, 3, 4} > 3 -> open-domain sink.
+    # Test file's `== 1` and `< 10` do not interfere with prod sink analysis.
+    cands = run_rules(index, NarrowerConfig(max_tier=1, max_literals=3), target_files={prod})
+    nt103_fns = {c.symbol.rsplit(".", maxsplit=1)[-1] for c in cands if c.code == RuleCode.NT103}
+    assert "p1" not in nt103_fns
+    assert "p2" not in nt103_fns
+
+    # With default max_literals=8, sink has 4 <= 8 literals and no dynamic callers -> closed sink.
+    cands_wide = run_rules(index, NarrowerConfig(max_tier=1, max_literals=8), target_files={prod})
+    nt103_wide = {
+        c.symbol.rsplit(".", maxsplit=1)[-1] for c in cands_wide if c.code == RuleCode.NT103
+    }
+    assert {"p1", "p2"} <= nt103_wide

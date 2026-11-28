@@ -153,6 +153,19 @@ class ObservedArg:
     dict_literal_keys: tuple[tuple[str, str | None], ...] | None = None
     enum_qualname: str | None = None
     forwarded_from: tuple[str, str] | None = None
+    source_func: str | None = None
+
+
+@dataclass
+class ReturnUseStats:
+    """Downstream usage summary for an indexed function's return value across non-test callers."""
+
+    total_calls: int = 0
+    sink_call_count: int = 0
+    sinks: set[tuple[TypingLiteral["param", "field"], str, str]] = field(default_factory=set)
+    used_in_categorical_check: bool = False
+    used_as_numeric_scalar: bool = False
+    escapes_via_return: bool = False
 
 
 @dataclass
@@ -215,6 +228,7 @@ class CodebaseIndex:
     classes: dict[str, ClassInfo] = field(default_factory=dict)
     call_stats: dict[tuple[str, str], ParamCallStats] = field(default_factory=dict)
     field_stats: dict[tuple[str, str], ParamCallStats] = field(default_factory=dict)
+    return_use_stats: dict[str, ReturnUseStats] = field(default_factory=dict)
     module_imports: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
@@ -1378,6 +1392,8 @@ class _LocalVarBinding:
     class_type: str | None = None
     inferred_type: str | None = None
     origin_param: tuple[str, str] | None = None
+    source_func: str | None = None
+    counted_in_sink: bool = False
 
 
 def _detect_enum_kind(bases: list[str]) -> TypingLiteral["str", "int"] | None:
@@ -1652,6 +1668,11 @@ class _CallSiteCollector(cst.CSTVisitor):
         self._return_typeddict_stack.pop()
 
     def visit_Return(self, node: cst.Return) -> bool:  # noqa: N802
+        if node.value is not None and not self.ctx.is_test_file:
+            src = self._resolve_expr_source_func(node.value)
+            if src is not None:
+                stats = self.index.return_use_stats.setdefault(src[0], ReturnUseStats())
+                stats.escapes_via_return = True
         if (
             self._return_typeddict_stack
             and self._return_typeddict_stack[-1] is not None
@@ -1687,6 +1708,18 @@ class _CallSiteCollector(cst.CSTVisitor):
         return True
 
     def visit_AugAssign(self, node: cst.AugAssign) -> bool:  # noqa: N802
+        if not self.ctx.is_test_file and isinstance(
+            node.operator,
+            (
+                cst.AddAssign,
+                cst.SubtractAssign,
+                cst.MultiplyAssign,
+                cst.DivideAssign,
+                cst.FloorDivideAssign,
+                cst.ModuloAssign,
+            ),
+        ):
+            self._mark_numeric_scalar_use(node.value)
         if isinstance(node.target, cst.Name):
             scope = self._scope_stack[-1][1]
             existing = scope.get(node.target.value)
@@ -1697,6 +1730,52 @@ class _CallSiteCollector(cst.CSTVisitor):
                     class_type=existing.class_type,
                     inferred_type=existing.inferred_type,
                 )
+        return True
+
+    def visit_Comparison(self, node: cst.Comparison) -> bool:  # noqa: N802
+        if self.ctx.is_test_file:
+            return True
+        prev: cst.BaseExpression = node.left
+        for comp in node.comparisons:
+            op = comp.operator
+            if isinstance(
+                op, (cst.LessThan, cst.LessThanEqual, cst.GreaterThan, cst.GreaterThanEqual)
+            ):
+                self._mark_numeric_scalar_use(prev)
+                self._mark_numeric_scalar_use(comp.comparator)
+            elif isinstance(op, (cst.Equal, cst.NotEqual)):
+                self._mark_categorical_use(prev)
+                self._mark_categorical_use(comp.comparator)
+            elif isinstance(op, (cst.In, cst.NotIn)):
+                self._mark_categorical_use(prev)
+            prev = comp.comparator
+        return True
+
+    def visit_BinaryOperation(self, node: cst.BinaryOperation) -> bool:  # noqa: N802
+        if not self.ctx.is_test_file and isinstance(
+            node.operator,
+            (
+                cst.Add,
+                cst.Subtract,
+                cst.Multiply,
+                cst.Divide,
+                cst.FloorDivide,
+                cst.Modulo,
+                cst.Power,
+            ),
+        ):
+            self._mark_numeric_scalar_use(node.left)
+            self._mark_numeric_scalar_use(node.right)
+        return True
+
+    def visit_UnaryOperation(self, node: cst.UnaryOperation) -> bool:  # noqa: N802
+        if not self.ctx.is_test_file and isinstance(node.operator, (cst.Minus, cst.Plus)):
+            self._mark_numeric_scalar_use(node.expression)
+        return True
+
+    def visit_Match(self, node: cst.Match) -> bool:  # noqa: N802
+        if not self.ctx.is_test_file:
+            self._mark_categorical_use(node.subject)
         return True
 
     def visit_For(self, node: cst.For) -> bool:  # noqa: N802
@@ -1720,6 +1799,11 @@ class _CallSiteCollector(cst.CSTVisitor):
     def visit_Call(self, node: cst.Call) -> bool:  # noqa: N802
         target_fn, is_bound_call = self._resolve_call_target(node.func)
         if target_fn is not None:
+            if not self.ctx.is_test_file:
+                use_stats = self.index.return_use_stats.setdefault(
+                    target_fn.qualname, ReturnUseStats()
+                )
+                use_stats.total_calls += 1
             self._bind_call_arguments(target_fn, node, 0, is_bound=is_bound_call)
             return True
 
@@ -1727,6 +1811,58 @@ class _CallSiteCollector(cst.CSTVisitor):
         if target_cls is not None:
             self._bind_field_arguments(target_cls, node, 0)
         return True
+
+    def _resolve_expr_source_func(
+        self,
+        expr: cst.BaseExpression,
+    ) -> tuple[str, _LocalVarBinding | None] | None:
+        """Return `(func_qualname, binding_or_None)` if `expr` comes from an indexed function call."""
+        if isinstance(expr, cst.Call):
+            target_fn, _is_bound = self._resolve_call_target(expr.func)
+            if target_fn is not None:
+                return (target_fn.qualname, None)
+            return None
+        if isinstance(expr, cst.Name):
+            binding = self._lookup_local_var(expr.value)
+            if binding is not None and binding.source_func is not None:
+                return (binding.source_func, binding)
+        return None
+
+    def _record_sink_flow(
+        self,
+        expr: cst.BaseExpression,
+        sink_kind: TypingLiteral["param", "field"],
+        owner_qual: str,
+        slot_name: str,
+    ) -> None:
+        """Record that a non-test call's return value flows into an indexed param or field sink."""
+        if self.ctx.is_test_file:
+            return
+        src = self._resolve_expr_source_func(expr)
+        if src is None:
+            return
+        src_qual, binding = src
+        use_stats = self.index.return_use_stats.setdefault(src_qual, ReturnUseStats())
+        use_stats.sinks.add((sink_kind, owner_qual, slot_name))
+        if binding is None:
+            use_stats.sink_call_count += 1
+        elif not binding.counted_in_sink:
+            binding.counted_in_sink = True
+            use_stats.sink_call_count += 1
+
+    def _mark_numeric_scalar_use(self, expr: cst.BaseExpression) -> None:
+        """Record that an indexed function's return value is used in ordering or arithmetic."""
+        src = self._resolve_expr_source_func(expr)
+        if src is not None:
+            use_stats = self.index.return_use_stats.setdefault(src[0], ReturnUseStats())
+            use_stats.used_as_numeric_scalar = True
+
+    def _mark_categorical_use(self, expr: cst.BaseExpression) -> None:
+        """Record that an indexed function's return value is inspected with ==/!=/in/match."""
+        src = self._resolve_expr_source_func(expr)
+        if src is not None:
+            use_stats = self.index.return_use_stats.setdefault(src[0], ReturnUseStats())
+            use_stats.used_in_categorical_check = True
 
     def _record_attr_write(self, target: cst.Attribute, value: cst.BaseExpression) -> None:
         """Record `obj.field = value` writes against indexed structured-model fields."""
@@ -1742,6 +1878,7 @@ class _CallSiteCollector(cst.CSTVisitor):
                 (cls_info.qualname, field_name), ParamCallStats()
             )
             stats.observations.append(self._classify_arg_expr(value, 0))
+            self._record_sink_flow(value, "field", cls_info.qualname, field_name)
 
     def _record_typeddict_subscript_write(
         self,
@@ -1766,6 +1903,7 @@ class _CallSiteCollector(cst.CSTVisitor):
                 (cls_info.qualname, field_name), ParamCallStats()
             )
             stats.observations.append(self._classify_arg_expr(value, 0))
+            self._record_sink_flow(value, "field", cls_info.qualname, field_name)
 
     def _bind_typeddict_literal(self, target: ClassInfo, expr: cst.Dict, line: int) -> None:
         """Bind keys/values of a dict literal typed as `target` TypedDict onto field_stats."""
@@ -1796,6 +1934,7 @@ class _CallSiteCollector(cst.CSTVisitor):
                 bound.add(key)
                 stats = self.index.field_stats.setdefault((target.qualname, key), ParamCallStats())
                 stats.observations.append(self._classify_arg_expr(el.value, line))
+                self._record_sink_flow(el.value, "field", target.qualname, key)
 
         for fld in fields:
             if fld.name not in bound:
@@ -1872,6 +2011,7 @@ class _CallSiteCollector(cst.CSTVisitor):
                         (target.qualname, kw_name), ParamCallStats()
                     )
                     stats.observations.append(self._classify_arg_expr(arg.value, line))
+                    self._record_sink_flow(arg.value, "field", target.qualname, kw_name)
             elif pos_idx < len(pos_fields):
                 fld = pos_fields[pos_idx]
                 pos_idx += 1
@@ -1880,6 +2020,7 @@ class _CallSiteCollector(cst.CSTVisitor):
                     (target.qualname, fld.name), ParamCallStats()
                 )
                 stats.observations.append(self._classify_arg_expr(arg.value, line))
+                self._record_sink_flow(arg.value, "field", target.qualname, fld.name)
 
         for fld in fields:
             if fld.name not in bound:
@@ -1916,15 +2057,20 @@ class _CallSiteCollector(cst.CSTVisitor):
                 val_type = ctor_name
                 val_non_none = True
 
-        if isinstance(value, cst.Call) and val_type is None:
-            call_ret = self._infer_indexed_call_return(value)
-            if call_ret is not None:
-                val_type = call_ret.return_type
-                val_non_none = val_non_none or call_ret.is_non_none
-                if val_lits is None and call_ret.literals is not None:
-                    val_lits = call_ret.literals
-                if class_type is None and call_ret.class_type is not None:
-                    class_type = call_ret.class_type
+        source_func: str | None = None
+        if isinstance(value, cst.Call):
+            callee_fn, _is_bound = self._resolve_call_target(value.func)
+            if callee_fn is not None:
+                source_func = callee_fn.qualname
+            if val_type is None:
+                call_ret = self._infer_indexed_call_return(value)
+                if call_ret is not None:
+                    val_type = call_ret.return_type
+                    val_non_none = val_non_none or call_ret.is_non_none
+                    if val_lits is None and call_ret.literals is not None:
+                        val_lits = call_ret.literals
+                    if class_type is None and call_ret.class_type is not None:
+                        class_type = call_ret.class_type
 
         inferred_type = ann_str or val_type
         existing = scope.get(var_name)
@@ -1951,6 +2097,7 @@ class _CallSiteCollector(cst.CSTVisitor):
             is_non_none=ann_non_none or val_non_none,
             class_type=class_type,
             inferred_type=inferred_type,
+            source_func=source_func,
         )
 
     def _resolve_call_target(
@@ -2104,6 +2251,7 @@ class _CallSiteCollector(cst.CSTVisitor):
         stats = self.index.call_stats.setdefault((func_qualname, param_name), ParamCallStats())
         obs = self._classify_arg_expr(value_expr, line)
         stats.observations.append(obs)
+        self._record_sink_flow(value_expr, "param", func_qualname, param_name)
 
     def _classify_arg_expr(self, expr: cst.BaseExpression, line: int) -> ObservedArg:
         """Classify a call-site argument expression as None, literal(s), non-None, or unknown."""
@@ -2185,6 +2333,7 @@ class _CallSiteCollector(cst.CSTVisitor):
         call_ret = self._infer_indexed_call_return(expr)
         if call_ret is None:
             return None
+        target_fn, _is_bound = self._resolve_call_target(expr.func)
         return ObservedArg(
             file=self.ctx.file,
             line=line,
@@ -2195,6 +2344,7 @@ class _CallSiteCollector(cst.CSTVisitor):
             is_unknown=call_ret.literals is None and not call_ret.is_none,
             observed_type=call_ret.return_type,
             enum_qualname=call_ret.enum_qualname,
+            source_func=target_fn.qualname if target_fn is not None else None,
         )
 
     def _classify_name_arg(self, name: str, line: int) -> ObservedArg:
@@ -2211,6 +2361,7 @@ class _CallSiteCollector(cst.CSTVisitor):
                     literals=binding.literals,
                     observed_type=obs_type,
                     forwarded_from=binding.origin_param,
+                    source_func=binding.source_func,
                 )
             if binding.is_non_none:
                 enum_cls = (
@@ -2227,6 +2378,7 @@ class _CallSiteCollector(cst.CSTVisitor):
                     observed_type=binding.inferred_type,
                     enum_qualname=enum_cls.qualname if enum_cls is not None else None,
                     forwarded_from=binding.origin_param,
+                    source_func=binding.source_func,
                 )
             if binding.inferred_type is not None:
                 return ObservedArg(
@@ -2236,14 +2388,16 @@ class _CallSiteCollector(cst.CSTVisitor):
                     is_unknown=True,
                     observed_type=binding.inferred_type,
                     forwarded_from=binding.origin_param,
+                    source_func=binding.source_func,
                 )
-            if binding.origin_param is not None:
+            if binding.origin_param is not None or binding.source_func is not None:
                 return ObservedArg(
                     file=self.ctx.file,
                     line=line,
                     is_test_caller=self.ctx.is_test_file,
                     is_unknown=True,
                     forwarded_from=binding.origin_param,
+                    source_func=binding.source_func,
                 )
         return ObservedArg(
             file=self.ctx.file,

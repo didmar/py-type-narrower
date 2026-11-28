@@ -548,6 +548,7 @@ def _rule_nt103_literal_return(
         or len(matching) > ctx.config.max_literals
         or _has_prose_or_overlong_literal(matching)
         or (len(matching) == 1 and func.in_external_subclass and not func.is_private)
+        or _suppress_nt103_by_caller_usage(func, ctx)
     ):
         return []
 
@@ -593,6 +594,96 @@ def _rule_nt103_literal_return(
             is_fixable=resolution.is_fixable,
         )
     ]
+
+
+def _suppress_nt103_by_caller_usage(
+    func: FunctionInfo,
+    ctx: _RuleEvalContext,
+) -> bool:
+    """Suppress NT103 when callers use an int return as a numeric scalar or only feed open sinks."""
+    if func.return_primitive_kind is None:
+        return False
+    use_stats = ctx.index.return_use_stats.get(func.qualname)
+    if use_stats is None or use_stats.total_calls == 0:
+        return False
+    if func.return_primitive_kind == "int" and use_stats.used_as_numeric_scalar:
+        return True
+    return (
+        not use_stats.used_in_categorical_check
+        and not use_stats.escapes_via_return
+        and bool(use_stats.sinks)
+        and use_stats.sink_call_count >= use_stats.total_calls
+        and all(
+            _is_sink_open_domain(sink, func.return_primitive_kind, ctx) for sink in use_stats.sinks
+        )
+    )
+
+
+def _is_sink_open_domain(
+    sink: tuple[TypingLiteral["param", "field"], str, str],
+    primitive_kind: TypingLiteral["str", "int"],
+    ctx: _RuleEvalContext,
+) -> bool:
+    """Return True if an indexed param/field sink receives dynamic values or > max_literals."""
+    sink_stats = _lookup_matching_sink_stats(sink, primitive_kind, ctx.index)
+    if sink_stats is None:
+        return False
+    if sink_stats.has_dynamic_star_call:
+        return True
+    sink_literals: set[ExtractedLiteral] = set()
+    for obs in sink_stats.observations:
+        if obs.is_test_caller:
+            continue
+        obs_lits = _resolve_sink_observation_literals(obs, primitive_kind, ctx.index)
+        if obs_lits is None:
+            return True
+        sink_literals.update(obs_lits)
+    return len(sink_literals) > ctx.config.max_literals
+
+
+def _lookup_matching_sink_stats(
+    sink: tuple[TypingLiteral["param", "field"], str, str],
+    primitive_kind: TypingLiteral["str", "int"],
+    index: CodebaseIndex,
+) -> ParamCallStats | None:
+    """Return ParamCallStats if the sink exists and is annotated with `primitive_kind`."""
+    sink_kind, owner_qual, slot_name = sink
+    if sink_kind == "param":
+        callee = index.functions.get(owner_qual)
+        if callee is None:
+            return None
+        param = next((p for p in callee.parameters if p.name == slot_name), None)
+        if param is None or param.primitive_kind != primitive_kind:
+            return None
+        return index.call_stats.get((owner_qual, slot_name))
+    cls = index.classes.get(owner_qual)
+    if cls is None:
+        return None
+    fld = next((f for f in cls.fields if f.name == slot_name), None)
+    if fld is None or fld.primitive_kind != primitive_kind:
+        return None
+    return index.field_stats.get((owner_qual, slot_name))
+
+
+def _resolve_sink_observation_literals(
+    obs: ObservedArg,
+    primitive_kind: TypingLiteral["str", "int"],
+    index: CodebaseIndex,
+) -> set[ExtractedLiteral] | None:
+    """Return observed literals for one sink argument, or None if the argument is dynamic."""
+    if obs.source_func is not None:
+        src_fn = index.functions.get(obs.source_func)
+        if src_fn is None:
+            return None
+        ret = src_fn.body_facts.returns
+        if ret.has_non_literal_return or not ret.returned_literals:
+            return None
+        matching = filter_literals_by_kind(ret.returned_literals, primitive_kind)
+        return set(matching) if len(matching) == len(ret.returned_literals) else None
+    if obs.is_unknown or obs.is_none or not obs.literals:
+        return None
+    matching = filter_literals_by_kind(set(obs.literals), primitive_kind)
+    return set(matching) if len(matching) == len(obs.literals) else None
 
 
 def _try_enum_member_return_candidate(
