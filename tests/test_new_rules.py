@@ -1391,3 +1391,52 @@ def caller(raw: object) -> None:
     assert "def if_elif_guard(x: Box | int) -> str:" in rewritten
     assert "def seq_guard(x: float | int | str) -> str:" in rewritten
     assert "def match_guard(x: float | int | str) -> int:" in rewritten
+
+
+def test_nt111_container_and_generator_any_returns(tmp_path: Path) -> None:
+    code = """from collections.abc import Iterator
+from typing import Any
+
+def get_ids() -> list[Any]:
+    return [1, 2, 3]
+
+def get_tags() -> set[object]:
+    return {"a", "b"}
+
+def get_lengths(items: list[str]) -> dict[str, Any]:
+    return {s: len(s) for s in items}
+
+def gen_scores(flag: bool) -> Iterator[Any]:
+    if flag:
+        yield 1
+    yield 2.5
+
+def empty_list() -> list[Any]:
+    return []
+
+def fixed_dict() -> dict[str, Any]:
+    return {"a": 1, "b": "two"}
+"""
+    mod = tmp_path / "nt111.py"
+    mod.write_text(code, encoding="utf-8")
+    index = index_files([mod], project_root=tmp_path)
+    cands = run_rules(index, NarrowerConfig(max_tier=1))
+    by_fn = {c.symbol.rsplit(".", maxsplit=1)[-1]: c for c in cands}
+
+    assert by_fn["get_ids"].code == RuleCode.NT111
+    assert by_fn["get_ids"].suggested_type == "list[int]"
+    assert by_fn["get_tags"].code == RuleCode.NT111
+    assert by_fn["get_tags"].suggested_type == "set[str]"
+    assert by_fn["get_lengths"].code == RuleCode.NT111
+    assert by_fn["get_lengths"].suggested_type == "dict[str, int]"
+    assert by_fn["gen_scores"].code == RuleCode.NT111
+    assert by_fn["gen_scores"].suggested_type == "Iterator[float | int]"
+    assert "empty_list" not in by_fn
+    # Fixed-key dict[str, Any] still prioritizes NT109 TypedDict over NT111!
+    assert by_fn["fixed_dict"].code == RuleCode.NT109
+
+    rewritten = rewrite_module_source(code, cands)
+    assert "def get_ids() -> list[int]:" in rewritten
+    assert "def get_tags() -> set[str]:" in rewritten
+    assert "def get_lengths(items: list[str]) -> dict[str, int]:" in rewritten
+    assert "def gen_scores(flag: bool) -> Iterator[float | int]:" in rewritten

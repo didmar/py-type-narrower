@@ -49,6 +49,12 @@ class ReturnSummary:
     dict_key_unknown: set[str] = field(default_factory=set)
     all_returns_enum_attr: bool = True
     returned_enum_attrs: set[tuple[str, str]] = field(default_factory=set)
+    all_returns_typed_seq: bool = True
+    seq_elem_types: set[str] = field(default_factory=set)
+    all_returns_typed_dict: bool = True
+    dict_val_types: set[str] = field(default_factory=set)
+    all_yields_typed: bool = True
+    yield_types: set[str] = field(default_factory=set)
 
 
 @dataclass
@@ -690,6 +696,12 @@ class _ReturnCollector(cst.CSTVisitor):
         self.dict_key_unknown: set[str] = set()
         self.all_returns_enum_attr = True
         self.returned_enum_attrs: set[tuple[str, str]] = set()
+        self.all_returns_typed_seq = True
+        self.seq_elem_types: set[str] = set()
+        self.all_returns_typed_dict = True
+        self.dict_val_types: set[str] = set()
+        self.all_yields_typed = True
+        self.yield_types: set[str] = set()
 
     def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:  # noqa: ARG002, N802
         return False
@@ -702,9 +714,18 @@ class _ReturnCollector(cst.CSTVisitor):
         self.has_yields = True
         if node.value is None or isinstance(node.value, cst.From):
             self.all_yields_non_none = False
+            self.all_yields_typed = False
             return False
         if not _expr_is_non_none_in_scope(node.value, self.local_non_none, self.known_class_names):
             self.all_yields_non_none = False
+        if self.all_yields_typed:
+            inferred = _infer_expr_types_in_scope(
+                node.value, self.local_types, self.known_class_names
+            )
+            if inferred is None:
+                self.all_yields_typed = False
+            else:
+                self.yield_types.update(inferred)
         return False
 
     def visit_Return(self, node: cst.Return) -> bool:  # noqa: N802
@@ -718,6 +739,8 @@ class _ReturnCollector(cst.CSTVisitor):
             self.all_returns_non_none_dict = False
             self.all_returns_const_str_dict = False
             self.all_returns_enum_attr = False
+            self.all_returns_typed_seq = False
+            self.all_returns_typed_dict = False
             self.returned_types.add("None")
             return False
 
@@ -736,7 +759,69 @@ class _ReturnCollector(cst.CSTVisitor):
         self._record_const_str_dict(node.value)
         self._record_enum_attr_return(node.value)
         self._record_literal_return(node.value)
+        self._record_typed_seq(node.value)
+        self._record_typed_dict(node.value)
         return False
+
+    def _record_typed_seq(self, expr: cst.BaseExpression) -> None:
+        """Infer concrete element types from returned list/set/tuple literals or comprehensions."""
+        if not self.all_returns_typed_seq:
+            return
+        if isinstance(expr, cst.IfExp):
+            self._record_typed_seq(expr.body)
+            self._record_typed_seq(expr.orelse)
+            return
+        if isinstance(expr, (cst.List, cst.Set, cst.Tuple)):
+            for elem in expr.elements:
+                inferred = (
+                    None
+                    if isinstance(elem, cst.StarredElement)
+                    else _infer_expr_types_in_scope(
+                        elem.value, self.local_types, self.known_class_names
+                    )
+                )
+                if inferred is None:
+                    self.all_returns_typed_seq = False
+                    return
+                self.seq_elem_types.update(inferred)
+            return
+        if isinstance(expr, (cst.ListComp, cst.SetComp)):
+            inferred = _infer_expr_types_in_scope(
+                expr.elt, self.local_types, self.known_class_names
+            )
+            if inferred is not None:
+                self.seq_elem_types.update(inferred)
+                return
+        self.all_returns_typed_seq = False
+
+    def _record_typed_dict(self, expr: cst.BaseExpression) -> None:
+        """Infer concrete value types from returned dict literals or comprehensions."""
+        if not self.all_returns_typed_dict:
+            return
+        if isinstance(expr, cst.IfExp):
+            self._record_typed_dict(expr.body)
+            self._record_typed_dict(expr.orelse)
+            return
+        if isinstance(expr, cst.Dict):
+            for elem in expr.elements:
+                inferred = (
+                    _infer_expr_types_in_scope(elem.value, self.local_types, self.known_class_names)
+                    if isinstance(elem, cst.DictElement)
+                    else None
+                )
+                if inferred is None:
+                    self.all_returns_typed_dict = False
+                    return
+                self.dict_val_types.update(inferred)
+            return
+        if isinstance(expr, cst.DictComp):
+            inferred = _infer_expr_types_in_scope(
+                expr.value, self.local_types, self.known_class_names
+            )
+            if inferred is not None:
+                self.dict_val_types.update(inferred)
+                return
+        self.all_returns_typed_dict = False
 
     def _record_literal_return(self, expr: cst.BaseExpression) -> None:
         """Collect literal return values, unwrapping conditional ternary expressions."""
@@ -928,6 +1013,12 @@ def _analyze_returns(
     summary.dict_key_unknown = collector.dict_key_unknown
     summary.all_returns_enum_attr = collector.all_returns_enum_attr
     summary.returned_enum_attrs = collector.returned_enum_attrs
+    summary.all_returns_typed_seq = collector.all_returns_typed_seq
+    summary.seq_elem_types = collector.seq_elem_types
+    summary.all_returns_typed_dict = collector.all_returns_typed_dict
+    summary.dict_val_types = collector.dict_val_types
+    summary.all_yields_typed = collector.all_yields_typed
+    summary.yield_types = collector.yield_types
     summary.can_fallthrough = not _block_always_terminates(stmts)
     return summary
 

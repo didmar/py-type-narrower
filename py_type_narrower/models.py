@@ -30,6 +30,9 @@ class RuleCode(StrEnum):
     NT108 = "NT108"  # Tier 1: Any / object return narrowed to concrete observed return type(s)
     NT109 = "NT109"  # Tier 1: Structured dict return -> TypedDict or dict[Literal[...], V]
     NT110 = "NT110"  # Tier 1: isinstance/match-guarded Any/object parameter -> T1 | T2
+    NT111 = (
+        "NT111"  # Tier 1: Container/generator return with Any/object element -> concrete type(s)
+    )
     NT201 = "NT201"  # Tier 2: Call-site str/int parameter -> Literal[...]
     NT202 = "NT202"  # Tier 2: Call-site T | None parameter -> T
     NT203 = "NT203"  # Tier 2: Dataclass / NamedTuple field narrowing across call sites

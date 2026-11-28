@@ -14,6 +14,7 @@ from py_type_narrower.body_analysis import filter_literals_by_kind
 from py_type_narrower.cst_utils import (
     DictAnnotationSpec,
     ExtractedLiteral,
+    extract_any_container_return,
     extract_optional_container_return,
     extract_required_inner,
     extract_str_key_dict_annotation,
@@ -527,6 +528,7 @@ def _run_tier1_function_rules(
         (RuleCode.NT107, _rule_nt107_container_non_none_return),
         (RuleCode.NT108, _rule_nt108_concrete_any_return),
         (RuleCode.NT109, _rule_nt109_structured_dict_return),
+        (RuleCode.NT111, _rule_nt111_container_any_return),
     )
     seen_targets: set[tuple[TargetKind, str | None]] = set()
     for code, rule_fn in rules:
@@ -1595,6 +1597,81 @@ def _has_incompatible_nt110_caller(
 
 
 _MAX_ANY_RETURN_UNION_MEMBERS = 3
+
+
+def _rule_nt111_container_any_return(
+    func: FunctionInfo,
+    ctx: _RuleEvalContext,
+) -> list[NarrowingCandidate]:
+    """NT111: Container/generator return with `Any`/`object` element narrows to concrete type(s)."""
+    if func.return_annotation_str is None:
+        return []
+    spec = extract_any_container_return(func.return_annotation_str)
+    if spec is None or _skip_return_narrowing_for_protocol(
+        func, ctx.config, invariant=spec.is_mutable
+    ):
+        return []
+    ret = func.body_facts.returns
+    if ret.is_stub:
+        return []
+
+    elem_types = _collect_container_any_elem_types(spec.kind, ret)
+    if (
+        not elem_types
+        or elem_types == {"None"}
+        or len(elem_types) > _MAX_ANY_RETURN_UNION_MEMBERS
+        or any(t in _BARE_GENERIC_CONTAINERS or t in _ANY_OR_OBJECT_TYPES for t in elem_types)
+        or _has_unbound_typevar(elem_types, func, ctx.index)
+    ):
+        return []
+
+    ordered = sorted(t for t in elem_types if t != "None")
+    if "None" in elem_types:
+        ordered.append("None")
+    elem_str = format_union_type(ordered)
+    suggested = spec.template.format(elem=elem_str)
+    return [
+        NarrowingCandidate(
+            code=RuleCode.NT111,
+            tier=Tier.LOCAL,
+            file=func.file,
+            line=func.return_line,
+            col=func.return_col,
+            symbol=func.qualname,
+            target_kind=TargetKind.RETURN,
+            target_name=None,
+            current_type=func.return_annotation_str,
+            suggested_type=suggested,
+            needs_literal_import=False,
+            message=(
+                f"Return type of `{func.name}` is `{func.return_annotation_str}`, "
+                f"but all observed elements have type `{elem_str}`; narrow to `{suggested}`"
+            ),
+            evidence=[
+                EvidenceItem(
+                    kind="container_any_elements",
+                    detail=f"Observed concrete element types: {', '.join(ordered)}",
+                    file=func.file,
+                    line=func.line,
+                )
+            ],
+            score=score_tier1_concrete_any_return(is_private=func.is_private),
+            is_public=not func.is_private,
+        )
+    ]
+
+
+def _collect_container_any_elem_types(kind: str, ret: ReturnSummary) -> set[str] | None:
+    """Return observed concrete element/value/yield types if every path is statically typed."""
+    if kind in {"generator", "iterable"} and ret.is_generator:
+        return set(ret.yield_types) if (ret.has_yields and ret.all_yields_typed) else None
+    if ret.is_generator or not ret.has_returns or ret.can_fallthrough:
+        return None
+    if kind in {"seq", "iterable"}:
+        return set(ret.seq_elem_types) if ret.all_returns_typed_seq else None
+    if kind == "dict":
+        return set(ret.dict_val_types) if ret.all_returns_typed_dict else None
+    return None
 
 
 def _rule_nt108_concrete_any_return(

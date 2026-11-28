@@ -196,6 +196,15 @@ _MIN_UNION_MEMBERS = 2
 
 
 @dataclass(frozen=True)
+class ContainerAnySpec:
+    """Parsed container/generator return annotation with an Any/object element/value/yield type."""
+
+    kind: TypingLiteral["seq", "dict", "generator", "iterable"]
+    template: str  # Format string containing `{elem}` placeholder
+    is_mutable: bool = False
+
+
+@dataclass(frozen=True)
 class DictAnnotationSpec:
     """Parsed `dict[str, V]` / `Mapping[str, V]` / bare `dict` annotation."""
 
@@ -381,6 +390,69 @@ _ITERABLE_NAMES: frozenset[str] = frozenset(
         "collections.abc.AsyncIterable",
     }
 )
+
+
+_ANY_OR_OBJECT_ELEM_NAMES: frozenset[str] = frozenset(
+    {"Any", "typing.Any", "object", "builtins.object"}
+)
+
+
+def extract_any_container_return(annotation_str: str | None) -> ContainerAnySpec | None:
+    """If annotation is a container/generator with an Any/object element/value/yield, return spec."""
+    expr = _parse_subscript_annotation(annotation_str)
+    if expr is None:
+        return None
+    base_name = _annotation_simple_name(expr.value)
+    if base_name is None:
+        return None
+    outer = expr_to_code(expr.value)
+    args = _extract_subscript_index_args(expr)
+    if args is None:
+        return None
+    return _build_any_container_spec(base_name, outer, args)
+
+
+def _build_any_container_spec(
+    base_name: str,
+    outer: str,
+    args: list[cst.BaseExpression],
+) -> ContainerAnySpec | None:
+    """Classify a container/generator annotation whose payload type is Any/object."""
+    if (
+        base_name in _SEQ_CONTAINER_NAMES
+        and len(args) == 1
+        and expr_to_code(args[0]).strip() in _ANY_OR_OBJECT_ELEM_NAMES
+    ):
+        return ContainerAnySpec(
+            "seq", f"{outer}[{{elem}}]", is_mutable=base_name in _MUTABLE_SEQ_NAMES
+        )
+    if (
+        base_name in {"tuple", "builtins.tuple", "Tuple", "typing.Tuple"}
+        and len(args) == _MIN_UNION_MEMBERS
+        and isinstance(args[1], cst.Ellipsis)
+        and expr_to_code(args[0]).strip() in _ANY_OR_OBJECT_ELEM_NAMES
+    ):
+        return ContainerAnySpec("seq", f"{outer}[{{elem}}, ...]", is_mutable=False)
+    if (
+        base_name in _DICT_CONTAINER_NAMES
+        and len(args) == _MIN_UNION_MEMBERS
+        and expr_to_code(args[1]).strip() in _ANY_OR_OBJECT_ELEM_NAMES
+    ):
+        return ContainerAnySpec(
+            "dict",
+            f"{outer}[{expr_to_code(args[0])}, {{elem}}]",
+            is_mutable=base_name in _MUTABLE_DICT_NAMES,
+        )
+    if (base_name in _GENERATOR_ONLY_NAMES or base_name in _ITERABLE_NAMES) and expr_to_code(
+        args[0]
+    ).strip() in _ANY_OR_OBJECT_ELEM_NAMES:
+        rest = [expr_to_code(a) for a in args[1:]]
+        joined = ", ".join(["{elem}", *rest])
+        kind: TypingLiteral["generator", "iterable"] = (
+            "iterable" if base_name in _ITERABLE_NAMES else "generator"
+        )
+        return ContainerAnySpec(kind, f"{outer}[{joined}]")
+    return None
 
 
 def extract_optional_container_return(annotation_str: str | None) -> ContainerOptionalSpec | None:

@@ -29,6 +29,7 @@ from py_type_narrower.cst_utils import (
     ExtractedLiteral,
     base_primitive_annotation,
     expr_to_code,
+    extract_any_container_return,
     extract_literal,
     extract_literal_values_from_annotation,
     extract_literal_values_from_expr,
@@ -940,6 +941,7 @@ def _has_narrowable_return_annotation(
     return (
         extract_variadic_tuple_element(return_annotation_str) is not None
         or extract_optional_container_return(return_annotation_str) is not None
+        or extract_any_container_return(return_annotation_str) is not None
         or extract_str_key_dict_annotation(return_annotation_str) is not None
     )
 
