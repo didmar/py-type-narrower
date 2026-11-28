@@ -1611,7 +1611,7 @@ def _rule_nt112_never_return(
     func: FunctionInfo,
     ctx: _RuleEvalContext,
 ) -> list[NarrowingCandidate]:
-    """NT112: Function typed `-> None` / `Any` / `object` that unconditionally raises narrows to `Never`."""
+    """NT112: Function typed `-> None` / `Any` / `object` that unconditionally raises narrows to `NoReturn`."""
     if (
         func.name == "__init__"
         or func.return_annotation_str is None
@@ -1634,12 +1634,12 @@ def _rule_nt112_never_return(
             target_kind=TargetKind.RETURN,
             target_name=None,
             current_type=func.return_annotation_str,
-            suggested_type="Never",
+            suggested_type="NoReturn",
             needs_literal_import=False,
-            needs_never_import=True,
+            needs_no_return_import=True,
             message=(
                 f"Return type of `{func.name}` is `{func.return_annotation_str}`, "
-                "but every path raises an exception; narrow to `Never`"
+                "but every path raises an exception; narrow to `NoReturn`"
             ),
             evidence=[
                 EvidenceItem(
@@ -1676,7 +1676,10 @@ def _rule_nt111_container_any_return(
         not elem_types
         or elem_types == {"None"}
         or len(elem_types) > _MAX_ANY_RETURN_UNION_MEMBERS
-        or any(t in _BARE_GENERIC_CONTAINERS or t in _ANY_OR_OBJECT_TYPES for t in elem_types)
+        or any(
+            t in _BARE_GENERIC_CONTAINERS or t in _ANY_OR_OBJECT_TYPES or t.startswith(("'", '"'))
+            for t in elem_types
+        )
         or _has_unbound_typevar(elem_types, func, ctx.index)
     ):
         return []
@@ -3112,6 +3115,8 @@ def _collect_concrete_callsite_types(
             typ is None
             or typ in _ANY_OR_OBJECT_TYPES
             or typ in _BARE_GENERIC_CONTAINERS
+            or typ.startswith(("'", '"'))
+            or _contains_broad_type_token(typ)
             or not _all_type_tokens_visible(typ, visible)
         ):
             return None
@@ -3121,6 +3126,8 @@ def _collect_concrete_callsite_types(
             default_type is None
             or default_type in _ANY_OR_OBJECT_TYPES
             or default_type in _BARE_GENERIC_CONTAINERS
+            or default_type.startswith(("'", '"'))
+            or _contains_broad_type_token(default_type)
             or not _all_type_tokens_visible(default_type, visible)
         ):
             return None
@@ -3128,6 +3135,11 @@ def _collect_concrete_callsite_types(
     if not observed or observed == {"None"} or len(observed) > _MAX_ANY_RETURN_UNION_MEMBERS:
         return None
     return observed
+
+
+def _contains_broad_type_token(type_str: str) -> bool:
+    """Return True if `type_str` contains `Any` or `object` anywhere inside it."""
+    return any(tok in {"Any", "object"} for tok in _IDENT_TOKEN_RE.findall(type_str))
 
 
 def _module_visible_type_names(module_name: str, index: CodebaseIndex) -> set[str]:

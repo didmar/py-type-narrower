@@ -33,7 +33,7 @@ class RuleCode(StrEnum):
     NT111 = (
         "NT111"  # Tier 1: Container/generator return with Any/object element -> concrete type(s)
     )
-    NT112 = "NT112"  # Tier 1: Unconditionally raising function -> Never
+    NT112 = "NT112"  # Tier 1: Unconditionally raising function -> NoReturn
     NT201 = "NT201"  # Tier 2: Call-site str/int parameter -> Literal[...]
     NT202 = "NT202"  # Tier 2: Call-site T | None parameter -> T
     NT203 = "NT203"  # Tier 2: Dataclass / NamedTuple field narrowing across call sites
@@ -145,7 +145,7 @@ class NarrowingCandidate:
     suggested_type: str
     needs_literal_import: bool
     message: str
-    needs_never_import: bool = False
+    needs_no_return_import: bool = False
     evidence: list[EvidenceItem] = field(default_factory=list)
     score: int = 0
     is_public: bool = False

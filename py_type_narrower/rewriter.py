@@ -172,7 +172,7 @@ class _NarrowingTransformer(cst.CSTTransformer):
         self._class_stack: list[str] = []
         self._func_stack: list[str] = []
         self.added_literal = False
-        self.added_never = False
+        self.added_no_return = False
         self.added_scaffolds: list[TypedDictScaffold] = []
         self._seen_scaffold_names: set[str] = set()
         self.added_literal_aliases: list[LiteralAliasScaffold] = []
@@ -322,8 +322,8 @@ class _NarrowingTransformer(cst.CSTTransformer):
             new_returns = node.returns.with_changes(annotation=new_expr)
             if return_edit.needs_literal_import:
                 self.added_literal = True
-            if return_edit.needs_never_import:
-                self.added_never = True
+            if return_edit.needs_no_return_import:
+                self.added_no_return = True
             self._record_scaffold(return_edit)
             if return_edit.enum_scaffold is not None:
                 ret_rewriter = _ReturnLiteralToEnumTransformer(return_edit.enum_scaffold)
@@ -494,8 +494,8 @@ def _collect_needed_typing_imports(transformer: _NarrowingTransformer) -> list[s
     needed: list[str] = []
     if transformer.added_literal or transformer.added_literal_aliases:
         needed.append("Literal")
-    if transformer.added_never:
-        needed.append("Never")
+    if transformer.added_no_return:
+        needed.append("NoReturn")
     if transformer.added_literal_aliases:
         needed.append("TypeAlias")
     if transformer.added_scaffolds:

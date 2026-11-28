@@ -1478,9 +1478,9 @@ def maybe_fail(flag: bool) -> None:
     assert nt112_fns == {"fail", "abort_branch"}
 
     rewritten = mod.read_text(encoding="utf-8")
-    assert "from typing import Any, Never" in rewritten
-    assert "def fail(msg: str) -> Never:" in rewritten
-    assert "def abort_branch(flag: bool) -> Never:" in rewritten
+    assert "from typing import Any, NoReturn" in rewritten
+    assert "def fail(msg: str) -> NoReturn:" in rewritten
+    assert "def abort_branch(flag: bool) -> NoReturn:" in rewritten
     assert "def not_impl() -> None:" in rewritten
     assert "def maybe_fail(flag: bool) -> None:" in rewritten
 
