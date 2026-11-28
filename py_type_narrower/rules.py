@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import fnmatch
 import keyword
 import re
 from collections import Counter
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
 import libcst as cst
@@ -3491,13 +3493,39 @@ def _filter_ignored_and_scored(
     index: CodebaseIndex,
     config: NarrowerConfig,
 ) -> list[NarrowingCandidate]:
-    """Filter out suppressed findings and candidates below min_confidence."""
+    """Filter out suppressed findings, per-file ignores, and candidates below min_confidence."""
     kept: list[NarrowingCandidate] = []
     for cand in candidates:
         file_ignores = index.ignores.get(cand.file, {})
         if is_ignored(file_ignores, cand.line, cand.code.value):
             continue
+        if _is_per_file_ignored(cand, index.project_root, config.per_file_ignores):
+            continue
         if cand.score < config.min_confidence:
             continue
         kept.append(cand)
     return kept
+
+
+def _is_per_file_ignored(
+    cand: NarrowingCandidate,
+    project_root: Path | None,
+    per_file_ignores: dict[str, set[RuleCode]],
+) -> bool:
+    """Return True if `cand.code` is suppressed for `cand.file` by `[per-file-ignores]`."""
+    if not per_file_ignores:
+        return False
+    resolved = cand.file.resolve()
+    rel_posix = resolved.as_posix()
+    if project_root is not None:
+        try:
+            rel_posix = resolved.relative_to(project_root.resolve()).as_posix()
+        except ValueError:
+            rel_posix = resolved.as_posix()
+    rel_path = PurePosixPath(rel_posix)
+    for pattern, ignored_codes in per_file_ignores.items():
+        if cand.code not in ignored_codes:
+            continue
+        if fnmatch.fnmatch(rel_posix, pattern) or rel_path.match(pattern):
+            return True
+    return False

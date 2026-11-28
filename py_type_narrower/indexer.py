@@ -230,6 +230,7 @@ class ClassInfo:
 class CodebaseIndex:
     """Complete static index for a set of Python files."""
 
+    project_root: Path | None = None
     files: dict[Path, str] = field(default_factory=dict)
     ignores: dict[Path, dict[int, LineIgnore]] = field(default_factory=dict)
     functions: dict[str, FunctionInfo] = field(default_factory=dict)
@@ -276,7 +277,7 @@ def index_files(
     overrides: dict[Path, str] | None = None,
 ) -> CodebaseIndex:
     """Index an explicit list of Python files (optionally with in-memory content overrides)."""
-    index = CodebaseIndex()
+    index = CodebaseIndex(project_root=project_root.resolve())
     module_contexts: list[_ModuleContext] = []
 
     # Pass 1: parse modules, collect classes, functions, imports, and local body facts.

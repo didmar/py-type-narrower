@@ -62,7 +62,7 @@ def main(argv: list[str] | None = None) -> int:
         if diff_output:
             sys.stdout.write(diff_output)
         if command == "diff":
-            return 1 if result.candidates else 0
+            return 0 if args.exit_zero else (1 if result.candidates else 0)
 
     report = format_report(
         result,
@@ -74,7 +74,7 @@ def main(argv: list[str] | None = None) -> int:
     sys.stdout.write(report + "\n")
 
     if command == "check":
-        return 1 if result.candidates else 0
+        return 0 if args.exit_zero else (1 if result.candidates else 0)
     return 0
 
 
@@ -248,6 +248,11 @@ def _add_common_options(subparser: argparse.ArgumentParser) -> None:
         "--show-rejected",
         action="store_true",
         help="Show candidates rejected by the soundness verifier and their blocking errors",
+    )
+    subparser.add_argument(
+        "--exit-zero",
+        action="store_true",
+        help="Exit with code 0 even when narrowing candidates are found (useful for advisory CI)",
     )
 
 

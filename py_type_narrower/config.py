@@ -47,6 +47,7 @@ class NarrowerConfig:
     max_passes: int = 1
     select: set[RuleCode] = field(default_factory=lambda: set(ALL_RULES))
     ignore: set[RuleCode] = field(default_factory=set)
+    per_file_ignores: dict[str, set[RuleCode]] = field(default_factory=dict)
     exclude: list[str] = field(default_factory=lambda: list(DEFAULT_EXCLUDES))
     verify: bool = False
     verifier: str = "auto"
@@ -142,6 +143,14 @@ def _apply_collection_options(cfg: NarrowerConfig, section: dict[str, object]) -
         cfg.exclude = [item for item in exclude_raw if isinstance(item, str)]
     if isinstance(extend_exclude_raw := section.get("extend-exclude"), list):
         cfg.exclude.extend(item for item in extend_exclude_raw if isinstance(item, str))
+    if isinstance(pfi_raw := section.get("per-file-ignores"), dict):
+        parsed_pfi: dict[str, set[RuleCode]] = {}
+        for pattern, raw_codes in pfi_raw.items():
+            if isinstance(pattern, str) and isinstance(raw_codes, list):
+                codes = _parse_rule_codes(raw_codes)
+                if codes:
+                    parsed_pfi[pattern] = codes
+        cfg.per_file_ignores = parsed_pfi
 
 
 def _parse_rule_codes(raw_codes: list[object]) -> set[RuleCode]:

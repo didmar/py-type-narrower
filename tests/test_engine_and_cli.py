@@ -497,3 +497,58 @@ def get_name() -> str | None:
     assert "def get_mode(flag: bool) -> str:" in rewritten
     assert "def get_code(flag: bool) -> int:" in rewritten
     assert "def get_name() -> str:" in rewritten
+
+
+def test_per_file_ignores_and_exit_zero(tmp_path: Path, capsys) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        """
+[tool.py-type-narrower]
+max-tier = 1
+
+[tool.py-type-narrower.per-file-ignores]
+"scripts/*" = ["NT103"]
+"special.py" = ["NT102"]
+""",
+        encoding="utf-8",
+    )
+    scripts_dir = tmp_path / "scripts"
+    scripts_dir.mkdir()
+    script_mod = scripts_dir / "tool.py"
+    script_mod.write_text(
+        """def get_mode(flag: bool) -> str:
+    return "a" if flag else "b"
+
+def get_name() -> str | None:
+    return "ok"
+""",
+        encoding="utf-8",
+    )
+    special_mod = tmp_path / "special.py"
+    special_mod.write_text(
+        """def get_name() -> str | None:
+    return "ok"
+""",
+        encoding="utf-8",
+    )
+
+    cfg = load_config(tmp_path)
+    assert cfg.per_file_ignores == {
+        "scripts/*": {RuleCode.NT103},
+        "special.py": {RuleCode.NT102},
+    }
+
+    # `scripts/tool.py` suppresses NT103 (keeps NT102); `special.py` suppresses NT102.
+    rc = main(["check", str(scripts_dir), str(special_mod), "--format", "json"])
+    payload = json.loads(capsys.readouterr().out)
+    assert rc == 1
+    assert [(c["file"], c["code"]) for c in payload["candidates"]] == [("scripts/tool.py", "NT102")]
+
+    # `--exit-zero` returns 0 even when candidates are found.
+    rc_zero = main(["check", str(scripts_dir), "--exit-zero"])
+    out_zero = capsys.readouterr().out
+    assert rc_zero == 0
+    assert "NT102" in out_zero
+
+    rc_diff_zero = main(["diff", str(scripts_dir), "--exit-zero"])
+    _ = capsys.readouterr()
+    assert rc_diff_zero == 0

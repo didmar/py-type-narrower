@@ -86,6 +86,7 @@ Other options:
 - `--changed` / `--diff-base main` — Only check or fix files modified in git or on the current branch, which is useful for gradual adoption or CI.
 - `--exclude` — Exclude directories, files, or glob patterns from indexing (repeatable). For example, pass `--exclude tests` if your test suite is not type-checked and you don't want test calls (such as `pytest.raises` error-path tests) to suppress narrowing.
 - `--format` — Output format for `check`: `text` (default), `json`, or `sarif` (for editors and GitHub Code Scanning).
+- `--exit-zero` — Exit with status code `0` even when narrowing candidates are reported (useful for advisory CI steps).
 - `-v` / `--show-rejected` — Show why each narrowing was suggested, or why `--verify` rejected one.
 
 ## Rules
@@ -145,9 +146,12 @@ min-call-sites = 2
 max-passes = 2
 verify = true
 verifier = "ty"
-select = ["NT101", "NT102", "NT103", "NT104", "NT105", "NT106", "NT107", "NT108", "NT109", "NT201", "NT202", "NT203", "NT204", "NT205", "NT206"]
+select = ["NT101", "NT102", "NT103", "NT104", "NT105", "NT106", "NT107", "NT108", "NT109", "NT110", "NT111", "NT112", "NT201", "NT202", "NT203", "NT204", "NT205", "NT206", "NT207"]
 ignore = []
 extend-exclude = []  # appends to default excludes (.git, .venv, __pycache__, etc.); `exclude` replaces them
+
+[tool.py-type-narrower.per-file-ignores]
+"scripts/*" = ["NT201", "NT202"]
 ```
 
 ### Inline Ignores
