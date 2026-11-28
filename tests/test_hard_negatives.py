@@ -805,3 +805,35 @@ def test_p1() -> None:
         c.symbol.rsplit(".", maxsplit=1)[-1] for c in cands_wide if c.code == RuleCode.NT103
     }
     assert {"p1", "p2"} <= nt103_wide
+
+
+def test_generic_subscript_class_and_classmethod_calls_are_indexed(tmp_path: Path) -> None:
+    code = """from dataclasses import dataclass
+from typing import Generic, TypeVar
+
+T = TypeVar("T")
+
+@dataclass
+class CallInfo(Generic[T]):
+    value: str | None = None
+
+    @classmethod
+    def from_call(cls, reraise: type[Exception] | tuple[type[Exception], ...] | None = None) -> "CallInfo[T]":
+        _ = reraise
+        return cls()
+
+def caller() -> None:
+    CallInfo.from_call((ValueError,))
+    CallInfo.from_call((KeyError,))
+    CallInfo[None].from_call()
+    CallInfo[int]("ok")
+    CallInfo[str](None)
+"""
+    cands = _run_on_code(tmp_path, code, max_tier=2, closed_world=True)
+    # `CallInfo[None].from_call()` omits `reraise`, so `None` must remain in the union!
+    nt204 = [c for c in cands if c.code == RuleCode.NT204 and c.target_name == "reraise"]
+    assert len(nt204) == 1
+    assert nt204[0].suggested_type == "tuple[type[Exception], ...] | None"
+    assert nt204[0].drop_none_default is False
+    # `CallInfo[str](None)` passes None to `value`, so NT203 must NOT drop `None`!
+    assert not any(c.code == RuleCode.NT203 and c.target_name == "value" for c in cands)

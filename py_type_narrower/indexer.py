@@ -1961,7 +1961,9 @@ class _CallSiteCollector(cst.CSTVisitor):
         return None
 
     def _resolve_structured_class_target(self, func_expr: cst.BaseExpression) -> ClassInfo | None:
-        """Resolve a constructor call `MyDataclass(...)` or `mod.MyDataclass(...)`."""
+        """Resolve a constructor call `MyDataclass(...)`, `MyDataclass[T](...)`, or `mod.MyDataclass(...)`."""
+        if isinstance(func_expr, cst.Subscript):
+            func_expr = func_expr.value
         candidates: list[str] = []
         if isinstance(func_expr, cst.Name):
             candidates.append(f"{self.ctx.module_name}.{func_expr.value}")
@@ -2104,6 +2106,8 @@ class _CallSiteCollector(cst.CSTVisitor):
         self, func_expr: cst.BaseExpression
     ) -> tuple[FunctionInfo | None, bool]:
         """Resolve a call target expression to `(FunctionInfo, is_bound_method_call)`."""
+        if isinstance(func_expr, cst.Subscript):
+            func_expr = func_expr.value
         if isinstance(func_expr, cst.Name):
             return self._resolve_name_call(func_expr.value)
         if isinstance(func_expr, cst.Attribute):
@@ -2125,10 +2129,11 @@ class _CallSiteCollector(cst.CSTVisitor):
         return (None, False)
 
     def _resolve_attr_call(self, attr: cst.Attribute) -> tuple[FunctionInfo | None, bool]:
-        """Resolve `obj.method(...)`, `self.method(...)`, or `mod.func(...)`."""
+        """Resolve `obj.method(...)`, `self.method(...)`, `Cls[T].method(...)`, or `mod.func(...)`."""
         method_name = attr.attr.value
-        if isinstance(attr.value, cst.Name):
-            receiver = attr.value.value
+        receiver_expr = attr.value.value if isinstance(attr.value, cst.Subscript) else attr.value
+        if isinstance(receiver_expr, cst.Name):
+            receiver = receiver_expr.value
             # 1. self.method(...) or cls.method(...)
             if receiver in {"self", "cls"} and self._class_stack:
                 cls_name = self._class_stack[-1]
