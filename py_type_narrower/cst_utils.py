@@ -569,7 +569,13 @@ def extract_literal_values_from_annotation(
     """Extract literal values if annotation is `Literal[...]` or `typing.Literal[...]`."""
     if annotation is None:
         return None
-    expr = annotation.annotation
+    return extract_literal_values_from_expr(annotation.annotation)
+
+
+def extract_literal_values_from_expr(
+    expr: cst.BaseExpression,
+) -> tuple[ExtractedLiteral, ...] | None:
+    """Extract literal values if `expr` is `Literal[...]` or `typing.Literal[...]`."""
     if not isinstance(expr, cst.Subscript):
         return None
     base_name = _annotation_simple_name(expr.value)

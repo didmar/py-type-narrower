@@ -31,6 +31,7 @@ from py_type_narrower.cst_utils import (
     expr_to_code,
     extract_literal,
     extract_literal_values_from_annotation,
+    extract_literal_values_from_expr,
     extract_not_required_inner,
     extract_optional_container_return,
     extract_optional_inner,
@@ -236,6 +237,9 @@ class CodebaseIndex:
     return_use_stats: dict[str, ReturnUseStats] = field(default_factory=dict)
     module_imports: dict[str, dict[str, str]] = field(default_factory=dict)
     module_typevars: dict[str, set[str]] = field(default_factory=dict)
+    module_literal_aliases: dict[str, dict[str, frozenset[ExtractedLiteral]]] = field(
+        default_factory=dict
+    )
 
 
 @dataclass
@@ -288,12 +292,16 @@ def index_files(
     for ctx in module_contexts:
         index.module_imports[ctx.module_name] = dict(ctx.imports)
         mod_tvs = index.module_typevars.setdefault(ctx.module_name, set())
+        mod_aliases = index.module_literal_aliases.setdefault(ctx.module_name, {})
         for local_name, target_qual in ctx.imports.items():
             if "." not in target_qual:
                 continue
             src_mod, src_sym = target_qual.rsplit(".", maxsplit=1)
             if src_sym in index.module_typevars.get(src_mod, ()):
                 mod_tvs.add(local_name)
+            src_alias = index.module_literal_aliases.get(src_mod, {}).get(src_sym)
+            if src_alias is not None and local_name not in mod_aliases:
+                mod_aliases[local_name] = src_alias
 
     # Pass 2: walk calls across all modules and bind arguments to target FunctionInfo params.
     for ctx in module_contexts:
@@ -945,6 +953,7 @@ def _index_module_definitions(
     index.files[resolved] = source
     index.ignores[resolved] = parse_file_ignores(source)
     index.module_typevars[module_name] = _extract_module_typevars(module)
+    index.module_literal_aliases[module_name] = _extract_module_literal_aliases(module)
 
     positions = _build_ast_position_index(source)
     const_dicts = extract_module_const_dicts(module)
@@ -2669,6 +2678,51 @@ _TYPEVAR_CONSTRUCTORS: frozenset[str] = frozenset(
         "typing_extensions.TypeVarTuple",
     }
 )
+
+
+_TYPEALIAS_ANNOTATIONS: frozenset[str] = frozenset(
+    {"TypeAlias", "typing.TypeAlias", "typing_extensions.TypeAlias"}
+)
+
+
+def _extract_module_literal_aliases(
+    module: cst.Module,
+) -> dict[str, frozenset[ExtractedLiteral]]:
+    """Collect module-level `Literal[...]` type aliases (Assign, TypeAlias, or PEP 695 `type`)."""
+    aliases: dict[str, frozenset[ExtractedLiteral]] = {}
+    for stmt in module.body:
+        if not isinstance(stmt, cst.SimpleStatementLine):
+            continue
+        for small in stmt.body:
+            entry = _extract_single_literal_alias(small)
+            if entry is not None:
+                aliases[entry[0]] = entry[1]
+    return aliases
+
+
+def _extract_single_literal_alias(
+    stmt: cst.BaseSmallStatement,
+) -> tuple[str, frozenset[ExtractedLiteral]] | None:
+    """Extract `(alias_name, frozenset_of_literals)` from one statement, if it aliases Literal."""
+    if isinstance(stmt, cst.TypeAlias):
+        lits = extract_literal_values_from_expr(stmt.value)
+        return (stmt.name.value, frozenset(lits)) if lits else None
+    if (
+        isinstance(stmt, cst.AnnAssign)
+        and isinstance(stmt.target, cst.Name)
+        and stmt.value is not None
+        and expr_to_code(stmt.annotation.annotation) in _TYPEALIAS_ANNOTATIONS
+    ):
+        lits = extract_literal_values_from_expr(stmt.value)
+        return (stmt.target.value, frozenset(lits)) if lits else None
+    if (
+        isinstance(stmt, cst.Assign)
+        and len(stmt.targets) == 1
+        and isinstance(stmt.targets[0].target, cst.Name)
+    ):
+        lits = extract_literal_values_from_expr(stmt.value)
+        return (stmt.targets[0].target.value, frozenset(lits)) if lits else None
+    return None
 
 
 def _extract_module_typevars(module: cst.Module) -> set[str]:

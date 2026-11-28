@@ -2148,6 +2148,18 @@ def _resolve_literal_target(
     """Resolve closed str/int literal values according to `literal_style`, `use_strenum`, and `use_intenum`."""
     if ctx.config.literal_style == "literal":
         suggested = format_literal_type(matching)
+        matched_alias = _find_matching_literal_alias(module_name, matching, ctx.index)
+        if matched_alias is not None:
+            return _LiteralTargetResolution(
+                suggested_type=matched_alias,
+                display_values=f"`{matched_alias}` ({suggested})",
+                is_fixable=True,
+                needs_literal_import=False,
+                evidence_item=EvidenceItem(
+                    kind="literal_alias",
+                    detail=f"Matches existing in-scope Literal alias `{matched_alias}`",
+                ),
+            )
         return _LiteralTargetResolution(
             suggested_type=suggested,
             display_values=suggested,
@@ -2201,6 +2213,18 @@ def _resolve_literal_target(
             detail=f"`literal-style = enum` prefers `{preferred_base}` over `Literal[...]`",
         ),
     )
+
+
+def _find_matching_literal_alias(
+    module_name: str,
+    matching: set[ExtractedLiteral],
+    index: CodebaseIndex,
+) -> str | None:
+    """Return a unique in-scope `Literal[...]` alias name whose value set equals `matching`."""
+    aliases = index.module_literal_aliases.get(module_name, {})
+    target = frozenset(matching)
+    matches = [name for name, vals in sorted(aliases.items()) if vals == target]
+    return matches[0] if len(matches) == 1 else None
 
 
 def _preferred_enum_base(

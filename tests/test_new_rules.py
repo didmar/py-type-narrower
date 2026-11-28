@@ -1136,3 +1136,62 @@ def caller() -> None:
         assert "self.priority: Priority = Priority.HIGH if urgent else Priority.LOW" in rewritten
         assert "    status: Status\n" in rewritten
         assert "    priority: Priority\n" in rewritten
+
+
+def test_matches_existing_in_scope_literal_type_aliases(tmp_path: Path) -> None:
+    (tmp_path / "types_mod.py").write_text(
+        """from typing import Literal, TypeAlias
+
+LogLevel: TypeAlias = Literal["error", "info", "warn"]
+HttpCode = Literal[200, 404]
+DupA: TypeAlias = Literal["x", "y"]
+DupB: TypeAlias = Literal["x", "y"]
+""",
+        encoding="utf-8",
+    )
+    mod = tmp_path / "app.py"
+    mod.write_text(
+        """from typing import Literal
+from types_mod import DupA, DupB, HttpCode, LogLevel
+
+type LocalMode = Literal["fast", "safe"]
+
+def log(level: str) -> int:
+    if level not in ("info", "warn", "error"):
+        raise ValueError(level)
+    return len(level)
+
+def get_mode(flag: bool) -> str:
+    return "fast" if flag else "safe"
+
+def get_code(ok: bool) -> int:
+    return 200 if ok else 404
+
+def get_dup(flag: bool) -> str:
+    return "x" if flag else "y"
+""",
+        encoding="utf-8",
+    )
+    index = index_files([tmp_path / "types_mod.py", mod], project_root=tmp_path)
+    cands = run_rules(index, NarrowerConfig(max_tier=1), target_files={mod})
+    by_fn = {c.symbol.rsplit(".", maxsplit=1)[-1]: c for c in cands}
+
+    assert by_fn["log"].suggested_type == "LogLevel"
+    assert by_fn["log"].needs_literal_import is False
+    assert by_fn["log"].is_fixable is True
+
+    assert by_fn["get_mode"].suggested_type == "LocalMode"
+    assert by_fn["get_mode"].needs_literal_import is False
+
+    assert by_fn["get_code"].suggested_type == "HttpCode"
+    assert by_fn["get_code"].needs_literal_import is False
+
+    # Ambiguous DupA vs DupB falls back to inline Literal["x", "y"].
+    assert by_fn["get_dup"].suggested_type == 'Literal["x", "y"]'
+    assert by_fn["get_dup"].needs_literal_import is True
+
+    rewritten = rewrite_module_source(mod.read_text(encoding="utf-8"), cands)
+    assert "def log(level: LogLevel) -> int:" in rewritten
+    assert "def get_mode(flag: bool) -> LocalMode:" in rewritten
+    assert "def get_code(ok: bool) -> HttpCode:" in rewritten
+    assert 'def get_dup(flag: bool) -> Literal["x", "y"]:' in rewritten
