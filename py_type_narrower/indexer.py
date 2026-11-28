@@ -209,6 +209,7 @@ class ClassInfo:
     enum_values: frozenset[ExtractedLiteral] = field(default_factory=frozenset)
     fields: list[FieldInfo] = field(default_factory=list)
     attr_facts: list[ClassAttrFact] = field(default_factory=list)
+    base_type_args: frozenset[str] = field(default_factory=frozenset)
 
     @property
     def is_structured_model(self) -> bool:
@@ -234,6 +235,7 @@ class CodebaseIndex:
     field_stats: dict[tuple[str, str], ParamCallStats] = field(default_factory=dict)
     return_use_stats: dict[str, ReturnUseStats] = field(default_factory=dict)
     module_imports: dict[str, dict[str, str]] = field(default_factory=dict)
+    module_typevars: dict[str, set[str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -285,6 +287,13 @@ def index_files(
     _resolve_module_reexports(module_contexts, index)
     for ctx in module_contexts:
         index.module_imports[ctx.module_name] = dict(ctx.imports)
+        mod_tvs = index.module_typevars.setdefault(ctx.module_name, set())
+        for local_name, target_qual in ctx.imports.items():
+            if "." not in target_qual:
+                continue
+            src_mod, src_sym = target_qual.rsplit(".", maxsplit=1)
+            if src_sym in index.module_typevars.get(src_mod, ()):
+                mod_tvs.add(local_name)
 
     # Pass 2: walk calls across all modules and bind arguments to target FunctionInfo params.
     for ctx in module_contexts:
@@ -601,6 +610,7 @@ class _DefinitionCollector(cst.CSTVisitor):
             else expr_to_code(arg.value)
             for arg in node.bases
         ]
+        base_type_args = _extract_class_type_params(node)
         is_proto_abc = any(base in ABSTRACT_BASE_NAMES for base in bases)
         is_dataclass, is_kw_only_dc = _inspect_dataclass_decorator(node)
         is_attrs, is_kw_only_attrs = _inspect_attrs_decorator(node)
@@ -671,6 +681,7 @@ class _DefinitionCollector(cst.CSTVisitor):
             enum_values=enum_values,
             fields=fields,
             attr_facts=attr_facts,
+            base_type_args=base_type_args,
         )
         self.index.classes[qualname] = cls_info
         self._class_stack.append(cls_info)
@@ -933,6 +944,7 @@ def _index_module_definitions(
     module_name = _compute_module_name(resolved, project_root)
     index.files[resolved] = source
     index.ignores[resolved] = parse_file_ignores(source)
+    index.module_typevars[module_name] = _extract_module_typevars(module)
 
     positions = _build_ast_position_index(source)
     const_dicts = extract_module_const_dicts(module)
@@ -2642,6 +2654,72 @@ class _CallSiteCollector(cst.CSTVisitor):
             self.ctx.imports.get(expr.func.value, ""),
         }
         return any(c in self.index.classes for c in cls_candidates)
+
+
+_TYPEVAR_CONSTRUCTORS: frozenset[str] = frozenset(
+    {
+        "TypeVar",
+        "typing.TypeVar",
+        "typing_extensions.TypeVar",
+        "ParamSpec",
+        "typing.ParamSpec",
+        "typing_extensions.ParamSpec",
+        "TypeVarTuple",
+        "typing.TypeVarTuple",
+        "typing_extensions.TypeVarTuple",
+    }
+)
+
+
+def _extract_module_typevars(module: cst.Module) -> set[str]:
+    """Collect module-level TypeVar / ParamSpec / TypeVarTuple variable names."""
+    typevars: set[str] = set()
+    for stmt in module.body:
+        if not isinstance(stmt, cst.SimpleStatementLine):
+            continue
+        for small in stmt.body:
+            if (
+                isinstance(small, cst.Assign)
+                and len(small.targets) == 1
+                and isinstance(small.targets[0].target, cst.Name)
+                and isinstance(small.value, cst.Call)
+                and expr_to_code(small.value.func) in _TYPEVAR_CONSTRUCTORS
+            ):
+                typevars.add(small.targets[0].target.value)
+    return typevars
+
+
+def _extract_class_type_params(node: cst.ClassDef) -> frozenset[str]:
+    """Extract identifier tokens from subscripted class bases and PEP 695 class type params."""
+    tokens: set[str] = set()
+    for arg in node.bases:
+        if isinstance(arg.value, cst.Subscript):
+            for el in arg.value.slice:
+                if isinstance(el.slice, cst.Index):
+                    _collect_name_tokens(el.slice.value, tokens)
+    if node.type_parameters is not None:
+        for param in node.type_parameters.params:
+            if isinstance(param.param, (cst.TypeVar, cst.ParamSpec, cst.TypeVarTuple)):
+                tokens.add(param.param.name.value)
+    return frozenset(tokens)
+
+
+def _collect_name_tokens(expr: cst.BaseExpression, out: set[str]) -> None:
+    """Recursively collect simple identifier names appearing inside a type expression."""
+    if isinstance(expr, cst.Name):
+        out.add(expr.value)
+    elif isinstance(expr, cst.Subscript):
+        _collect_name_tokens(expr.value, out)
+        for el in expr.slice:
+            if isinstance(el.slice, cst.Index):
+                _collect_name_tokens(el.slice.value, out)
+    elif isinstance(expr, cst.BinaryOperation):
+        _collect_name_tokens(expr.left, out)
+        _collect_name_tokens(expr.right, out)
+    elif isinstance(expr, (cst.Tuple, cst.List)):
+        for item in expr.elements:
+            if isinstance(item, cst.Element):
+                _collect_name_tokens(item.value, out)
 
 
 def _is_single_typeddict_dict_arg(target: ClassInfo, args: Sequence[cst.Arg]) -> bool:

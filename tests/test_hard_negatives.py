@@ -864,3 +864,36 @@ def use_console(console: Console) -> None:
         c.code == RuleCode.NT204 and c.target_name == "default" and "Style" not in c.suggested_type
         for c in cands
     )
+
+
+def test_nt108_skips_unbound_method_typevar_but_allows_bound_typevar(tmp_path: Path) -> None:
+    code = """from typing import Any, Generic, TypeVar
+
+T = TypeVar("T")
+
+class NonGenericHolder:
+    def __init__(self, value: T) -> None:
+        self._value: T = value
+
+    @property
+    def value(self) -> object:
+        return self._value
+
+class GenericHolder(Generic[T]):
+    def __init__(self, value: T) -> None:
+        self._value: T = value
+
+    @property
+    def value(self) -> object:
+        return self._value
+
+def identity(x: T) -> Any:
+    return x
+"""
+    cands = _run_on_code(tmp_path, code, max_tier=1)
+    nt108 = {c.symbol: c for c in cands if c.code == RuleCode.NT108}
+    assert not any(sym.endswith("NonGenericHolder.value") for sym in nt108)
+    assert any(
+        sym.endswith("GenericHolder.value") and c.suggested_type == "T" for sym, c in nt108.items()
+    )
+    assert any(sym.endswith("identity") and c.suggested_type == "T" for sym, c in nt108.items())

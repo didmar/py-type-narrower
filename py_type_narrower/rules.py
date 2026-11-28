@@ -1205,6 +1205,7 @@ def _rule_nt108_concrete_any_return(
         or observed == {"None"}
         or len(observed) > _MAX_ANY_RETURN_UNION_MEMBERS
         or any(t in _BARE_GENERIC_CONTAINERS or t in _ANY_OR_OBJECT_TYPES for t in observed)
+        or _has_unbound_typevar(observed, func, ctx.index)
     ):
         return []
 
@@ -1292,6 +1293,29 @@ _BUILTIN_TYPE_NAMES: frozenset[str] = frozenset(
     }
 )
 _IDENT_TOKEN_RE = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*\b")
+
+
+def _has_unbound_typevar(
+    observed_types: set[str],
+    func: FunctionInfo,
+    index: CodebaseIndex,
+) -> bool:
+    """Return True if any observed type references a TypeVar not bound on `func` or its class."""
+    mod_tvs = index.module_typevars.get(func.module_name)
+    if not mod_tvs:
+        return False
+    bound: set[str] = set()
+    for p in func.parameters:
+        if p.annotation_str:
+            bound.update(_IDENT_TOKEN_RE.findall(p.annotation_str))
+    if func.class_name is not None:
+        cls_info = index.classes.get(f"{func.module_name}.{func.class_name}")
+        if cls_info is not None:
+            bound.update(cls_info.base_type_args)
+    unbound = mod_tvs - bound
+    if not unbound:
+        return False
+    return any(token in unbound for typ in observed_types for token in _IDENT_TOKEN_RE.findall(typ))
 
 
 def _rule_nt109_structured_dict_return(
