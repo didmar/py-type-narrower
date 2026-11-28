@@ -1440,3 +1440,46 @@ def fixed_dict() -> dict[str, Any]:
     assert "def get_tags() -> set[str]:" in rewritten
     assert "def get_lengths(items: list[str]) -> dict[str, int]:" in rewritten
     assert "def gen_scores(flag: bool) -> Iterator[float | int]:" in rewritten
+
+
+def test_nt112_unconditionally_raising_functions_narrow_to_never(tmp_path: Path) -> None:
+    code = """from typing import Any
+
+def fail(msg: str) -> None:
+    raise RuntimeError(msg)
+
+def abort_branch(flag: bool) -> Any:
+    if flag:
+        raise ValueError("a")
+    else:
+        raise KeyError("b")
+
+def not_impl() -> None:
+    raise NotImplementedError("override me")
+
+def maybe_fail(flag: bool) -> None:
+    if flag:
+        raise RuntimeError("boom")
+"""
+    mod = tmp_path / "nt112.py"
+    mod.write_text(code, encoding="utf-8")
+
+    cfg = NarrowerConfig(max_tier=1, verify=TyAdapter().is_available())
+    result = analyze_paths(
+        [mod],
+        project_root=tmp_path,
+        config=cfg,
+        options=RunOptions(apply_fixes=True),
+    )
+    assert result.rejected == []
+    nt112_fns = {
+        c.symbol.rsplit(".", maxsplit=1)[-1] for c in result.candidates if c.code == RuleCode.NT112
+    }
+    assert nt112_fns == {"fail", "abort_branch"}
+
+    rewritten = mod.read_text(encoding="utf-8")
+    assert "from typing import Any, Never" in rewritten
+    assert "def fail(msg: str) -> Never:" in rewritten
+    assert "def abort_branch(flag: bool) -> Never:" in rewritten
+    assert "def not_impl() -> None:" in rewritten
+    assert "def maybe_fail(flag: bool) -> None:" in rewritten

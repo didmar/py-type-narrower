@@ -55,6 +55,7 @@ class ReturnSummary:
     dict_val_types: set[str] = field(default_factory=set)
     all_yields_typed: bool = True
     yield_types: set[str] = field(default_factory=set)
+    always_raises: bool = False
 
 
 @dataclass
@@ -588,49 +589,12 @@ def _check_match_guard(
         _record_strict_guard(guards[param], lits, "guarded by exhaustive match statement")
 
 
-def _extract_body_statements(body: cst.BaseSuite) -> list[cst.BaseStatement]:
-    """Flatten a function suite into a list of top-level statements."""
-    if isinstance(body, cst.IndentedBlock):
-        return list(body.body)
-    if isinstance(body, cst.SimpleStatementSuite):
-        return [cst.SimpleStatementLine(body=list(body.body))]
-    return []
-
-
 def _is_irrefutable_pattern(pattern: cst.MatchPattern) -> bool:
     """Return True if a match pattern matches any value (e.g., `case _:` or `case x:`)."""
     if isinstance(pattern, cst.MatchAs) and pattern.pattern is None:
         return True
     if isinstance(pattern, cst.MatchOr):
         return any(_is_irrefutable_pattern(opt.pattern) for opt in pattern.patterns)
-    return False
-
-
-def _block_always_raises(stmts: list[cst.BaseStatement]) -> bool:
-    """Return True if a block unconditionally raises an exception or calls assert_never."""
-    return any(_stmt_always_raises(stmt) for stmt in stmts)
-
-
-def _stmt_always_raises(stmt: cst.BaseStatement) -> bool:
-    """Return True if a statement is a raise or a call to assert_never(...)."""
-    if not isinstance(stmt, cst.SimpleStatementLine):
-        return False
-    for small in stmt.body:
-        if isinstance(small, cst.Raise):
-            return True
-        if isinstance(small, cst.Expr) and _is_assert_never_call(small.value):
-            return True
-    return False
-
-
-def _is_assert_never_call(expr: cst.BaseExpression) -> bool:
-    """Return True if expression is a call to `assert_never(...)` or `typing.assert_never(...)`."""
-    if not isinstance(expr, cst.Call):
-        return False
-    if isinstance(expr.func, cst.Name):
-        return expr.func.value == "assert_never"
-    if isinstance(expr.func, cst.Attribute):
-        return expr.func.attr.value == "assert_never"
     return False
 
 
@@ -1019,8 +983,75 @@ def _analyze_returns(
     summary.dict_val_types = collector.dict_val_types
     summary.all_yields_typed = collector.all_yields_typed
     summary.yield_types = collector.yield_types
+    summary.always_raises = _block_always_raises(stmts) and not _contains_not_implemented_raise(
+        stmts
+    )
     summary.can_fallthrough = not _block_always_terminates(stmts)
     return summary
+
+
+def _block_always_raises(stmts: list[cst.BaseStatement]) -> bool:
+    """Return True if a block unconditionally raises an exception or calls assert_never."""
+    return any(_stmt_always_raises(stmt) for stmt in stmts)
+
+
+def _stmt_always_raises(stmt: cst.BaseStatement) -> bool:
+    """Return True if a statement unconditionally raises or calls assert_never(...)."""
+    if isinstance(stmt, cst.SimpleStatementLine):
+        return any(
+            isinstance(small, cst.Raise)
+            or (isinstance(small, cst.Expr) and _is_assert_never_call(small.value))
+            for small in stmt.body
+        )
+    if isinstance(stmt, cst.If) and stmt.orelse is not None:
+        if not _block_always_raises(_extract_body_statements(stmt.body)):
+            return False
+        if isinstance(stmt.orelse, cst.Else):
+            return _block_always_raises(_extract_body_statements(stmt.orelse.body))
+        if isinstance(stmt.orelse, cst.If):
+            return _stmt_always_raises(stmt.orelse)
+    return False
+
+
+def _is_assert_never_call(expr: cst.BaseExpression) -> bool:
+    """Return True if expression is a call to `assert_never(...)` or `typing.assert_never(...)`."""
+    if not isinstance(expr, cst.Call):
+        return False
+    if isinstance(expr.func, cst.Name):
+        return expr.func.value == "assert_never"
+    if isinstance(expr.func, cst.Attribute):
+        return expr.func.attr.value == "assert_never"
+    return False
+
+
+def _contains_not_implemented_raise(stmts: list[cst.BaseStatement]) -> bool:
+    """Return True if any statement in `stmts` raises `NotImplementedError`."""
+    for stmt in stmts:
+        if isinstance(stmt, cst.SimpleStatementLine):
+            if any(
+                isinstance(small, cst.Raise) and _is_not_implemented_raise(small)
+                for small in stmt.body
+            ):
+                return True
+        elif isinstance(stmt, cst.If):
+            if _contains_not_implemented_raise(_extract_body_statements(stmt.body)):
+                return True
+            if isinstance(stmt.orelse, cst.Else) and _contains_not_implemented_raise(
+                _extract_body_statements(stmt.orelse.body)
+            ):
+                return True
+            if isinstance(stmt.orelse, cst.If) and _contains_not_implemented_raise([stmt.orelse]):
+                return True
+    return False
+
+
+def _extract_body_statements(body: cst.BaseSuite) -> list[cst.BaseStatement]:
+    """Flatten a function suite into a list of top-level statements."""
+    if isinstance(body, cst.IndentedBlock):
+        return list(body.body)
+    if isinstance(body, cst.SimpleStatementSuite):
+        return [cst.SimpleStatementLine(body=list(body.body))]
+    return []
 
 
 def _comp_non_none_targets(for_in: cst.CompFor) -> set[str]:

@@ -529,6 +529,7 @@ def _run_tier1_function_rules(
         (RuleCode.NT108, _rule_nt108_concrete_any_return),
         (RuleCode.NT109, _rule_nt109_structured_dict_return),
         (RuleCode.NT111, _rule_nt111_container_any_return),
+        (RuleCode.NT112, _rule_nt112_never_return),
     )
     seen_targets: set[tuple[TargetKind, str | None]] = set()
     for code, rule_fn in rules:
@@ -1597,6 +1598,54 @@ def _has_incompatible_nt110_caller(
 
 
 _MAX_ANY_RETURN_UNION_MEMBERS = 3
+
+
+def _rule_nt112_never_return(
+    func: FunctionInfo,
+    ctx: _RuleEvalContext,
+) -> list[NarrowingCandidate]:
+    """NT112: Function typed `-> None` / `Any` / `object` that unconditionally raises narrows to `Never`."""
+    if (
+        func.name == "__init__"
+        or func.return_annotation_str is None
+        or func.return_annotation_str.strip() not in (*_ANY_OR_OBJECT_TYPES, "None")
+        or _skip_return_narrowing_for_protocol(func, ctx.config)
+    ):
+        return []
+    ret = func.body_facts.returns
+    if ret.is_stub or ret.is_generator or ret.has_returns or not ret.always_raises:
+        return []
+
+    return [
+        NarrowingCandidate(
+            code=RuleCode.NT112,
+            tier=Tier.LOCAL,
+            file=func.file,
+            line=func.return_line,
+            col=func.return_col,
+            symbol=func.qualname,
+            target_kind=TargetKind.RETURN,
+            target_name=None,
+            current_type=func.return_annotation_str,
+            suggested_type="Never",
+            needs_literal_import=False,
+            needs_never_import=True,
+            message=(
+                f"Return type of `{func.name}` is `{func.return_annotation_str}`, "
+                "but every path raises an exception; narrow to `Never`"
+            ),
+            evidence=[
+                EvidenceItem(
+                    kind="always_raises",
+                    detail="All control-flow paths unconditionally raise without returning",
+                    file=func.file,
+                    line=func.line,
+                )
+            ],
+            score=score_tier1_unused_optional_return(is_private=func.is_private),
+            is_public=not func.is_private,
+        )
+    ]
 
 
 def _rule_nt111_container_any_return(

@@ -936,6 +936,7 @@ def _has_narrowable_return_annotation(
         or return_primitive_kind is not None
         or return_union_members is not None
         or return_annotation_str.strip() in _ANY_OR_OBJECT_ANNOTATIONS
+        or return_annotation_str.strip() == "None"
     ):
         return True
     return (
