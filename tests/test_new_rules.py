@@ -1324,3 +1324,70 @@ class Worker:
     assert len(res_plain.candidates) == 1
     assert res_plain.candidates[0].is_fixable is False
     assert res_plain.applied == []
+
+
+def test_nt110_isinstance_and_match_guarded_any_object_params(tmp_path: Path) -> None:
+    code = """from typing import Any
+
+class Box:
+    pass
+
+def neg_guard(x: object) -> str:
+    if not isinstance(x, (int, str)):
+        raise TypeError(type(x))
+    return str(x)
+
+def if_elif_guard(x: Any) -> str:
+    if isinstance(x, int):
+        return str(x)
+    elif isinstance(x, Box):
+        return "box"
+    else:
+        raise TypeError(type(x))
+
+def seq_guard(x: object) -> str:
+    if isinstance(x, float | int):
+        return str(x)
+    if isinstance(x, str):
+        return x
+    raise TypeError(type(x))
+
+def match_guard(x: Any) -> int:
+    match x:
+        case int() | float():
+            return 1
+        case str():
+            return 2
+        case _:
+            raise TypeError(type(x))
+
+def unguarded_dynamic(x: object, expected: type) -> bool:
+    if not isinstance(x, expected):
+        raise TypeError(type(x))
+    return True
+
+def called_badly(x: object) -> str:
+    if not isinstance(x, (int, str)):
+        raise TypeError(type(x))
+    return str(x)
+
+def caller(raw: object) -> None:
+    called_badly(raw)
+"""
+    mod = tmp_path / "nt110.py"
+    mod.write_text(code, encoding="utf-8")
+    index = index_files([mod], project_root=tmp_path)
+    cands = run_rules(index, NarrowerConfig(max_tier=1))
+    nt110 = {c.symbol.rsplit(".", maxsplit=1)[-1]: c for c in cands if c.code == RuleCode.NT110}
+
+    assert set(nt110.keys()) == {"neg_guard", "if_elif_guard", "seq_guard", "match_guard"}
+    assert nt110["neg_guard"].suggested_type == "int | str"
+    assert nt110["if_elif_guard"].suggested_type == "Box | int"
+    assert nt110["seq_guard"].suggested_type == "float | int | str"
+    assert nt110["match_guard"].suggested_type == "float | int | str"
+
+    rewritten = rewrite_module_source(code, list(nt110.values()))
+    assert "def neg_guard(x: int | str) -> str:" in rewritten
+    assert "def if_elif_guard(x: Box | int) -> str:" in rewritten
+    assert "def seq_guard(x: float | int | str) -> str:" in rewritten
+    assert "def match_guard(x: float | int | str) -> int:" in rewritten

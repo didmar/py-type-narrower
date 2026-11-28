@@ -103,6 +103,7 @@ Rules are split into two tiers: **Tier 1 (Local)** rules prove narrower types fr
 | `NT107` | 1 (Local) | Container or generator return (`list[T \| None]`, `dict[K, V \| None]`, `Iterator[T \| None]`, `Generator[T \| None, ...]`) never contains/yields `None` | Safe |
 | `NT108` | 1 (Local) | Return type `Any` or `object` only returns concrete inferable type(s) | Safe |
 | `NT109` | 1 (Local) | Structured `dict` return with constant string keys narrows to an existing `TypedDict`, `dict[Literal[...], V]`, or reports/scaffolds a `TypedDict` (`--scaffold-typeddict`) | Safe* |
+| `NT110` | 1 (Local) | Parameter typed `Any`/`object` is exhaustively type-guarded in the function body (`isinstance` + raise or `match` class patterns + raise) | Safe |
 | `NT201` | 2 (Codebase) | Parameter typed `str`/`int` only receives literals from a small set or `StrEnum`/`IntEnum` members across callers (also flags single-constant parameters) | Unsafe |
 | `NT202` | 2 (Codebase) | Parameter typed `T \| None` never receives `None` across callers | Unsafe |
 | `NT203` | 2 (Codebase) | Dataclass, `NamedTuple`, `attrs`, Pydantic `BaseModel`, or `TypedDict` field (`str`/`int` literals or `StrEnum`/`IntEnum` members, `T \| None`, or `NotRequired[T]`) can be narrowed across instantiations and writes | Unsafe |

@@ -779,8 +779,13 @@ class _DefinitionCollector(cst.CSTVisitor):
         )
         non_receiver = params[1:] if (is_method and not is_staticmethod and params) else params
         guard_param_names = {p.name for p in non_receiver if p.primitive_kind is not None}
+        type_guard_param_names = {
+            p.name
+            for p in non_receiver
+            if p.annotation_str in {"Any", "typing.Any", "object", "builtins.object"}
+        }
 
-        if needs_return_analysis or guard_param_names:
+        if needs_return_analysis or guard_param_names or type_guard_param_names:
             param_non_none = (
                 {
                     p.name
@@ -809,6 +814,7 @@ class _DefinitionCollector(cst.CSTVisitor):
                     param_types=param_types,
                     analyze_returns=needs_return_analysis,
                     guard_param_names=guard_param_names,
+                    type_guard_param_names=type_guard_param_names,
                 ),
             )
         else:

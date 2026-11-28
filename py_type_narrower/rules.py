@@ -519,6 +519,7 @@ def _run_tier1_function_rules(
     """Evaluate local high-confidence function rules in priority order."""
     rules: tuple[tuple[RuleCode, Tier1FunctionRule], ...] = (
         (RuleCode.NT101, _rule_nt101_guarded_params),
+        (RuleCode.NT110, _rule_nt110_guarded_any_params),
         (RuleCode.NT105, _rule_nt105_unused_union_return),
         (RuleCode.NT102, _rule_nt102_unused_optional_return),
         (RuleCode.NT103, _rule_nt103_literal_return),
@@ -584,6 +585,9 @@ def _evaluate_param_tier2(
         if cand is not None:
             return cand
     return None
+
+
+_MAX_NT110_UNION_MEMBERS = 6
 
 
 def _rule_nt101_guarded_params(
@@ -1505,6 +1509,91 @@ def _match_container_non_none_detail(kind: str, ret: ReturnSummary) -> str | Non
 
 
 _BARE_GENERIC_CONTAINERS: frozenset[str] = frozenset({"list", "dict", "set", "frozenset", "tuple"})
+
+
+def _rule_nt110_guarded_any_params(
+    func: FunctionInfo,
+    ctx: _RuleEvalContext,
+) -> list[NarrowingCandidate]:
+    """NT110: Parameter typed `Any`/`object` is exhaustively guarded by `isinstance` or `match`."""
+    if _skip_param_narrowing_for_hierarchy(func):
+        return []
+
+    results: list[NarrowingCandidate] = []
+    for param in _non_receiver_params(func):
+        if param.annotation_str not in _ANY_OR_OBJECT_TYPES:
+            continue
+        guard = func.body_facts.param_guards.get(param.name)
+        if guard is None or not guard.strict_types:
+            continue
+        guarded_types = set(guard.strict_types)
+        if param.has_default:
+            if param.default_type is None:
+                continue
+            guarded_types.add(param.default_type)
+        if (
+            not guarded_types
+            or guarded_types == {"None"}
+            or len(guarded_types) > _MAX_NT110_UNION_MEMBERS
+            or any(
+                t in _ANY_OR_OBJECT_TYPES or t in _BARE_GENERIC_CONTAINERS for t in guarded_types
+            )
+            or _has_incompatible_nt110_caller(func, param, guarded_types, ctx)
+        ):
+            continue
+        ordered = sorted(t for t in guarded_types if t != "None")
+        if "None" in guarded_types:
+            ordered.append("None")
+        suggested = format_union_type(ordered)
+        evidence = [
+            EvidenceItem(kind="type_guard", detail=reason, file=func.file, line=func.line)
+            for reason in guard.strict_type_evidence
+        ]
+        results.append(
+            NarrowingCandidate(
+                code=RuleCode.NT110,
+                tier=Tier.LOCAL,
+                file=func.file,
+                line=param.line,
+                col=param.col,
+                symbol=func.qualname,
+                target_kind=TargetKind.PARAMETER,
+                target_name=param.name,
+                current_type=param.annotation_str,
+                suggested_type=suggested,
+                needs_literal_import=False,
+                message=(
+                    f"Parameter `{param.name}` in `{func.name}` is `{param.annotation_str}`, "
+                    f"but is exhaustively type-guarded to `{suggested}` in the function body"
+                ),
+                evidence=evidence,
+                score=score_tier1_guarded_param(is_private=func.is_private),
+                is_public=not func.is_private,
+            )
+        )
+    return results
+
+
+def _has_incompatible_nt110_caller(
+    func: FunctionInfo,
+    param: ParamInfo,
+    guarded_types: set[str],
+    ctx: _RuleEvalContext,
+) -> bool:
+    """Return True if any indexed caller passes a dynamic/out-of-set argument to `param`."""
+    stats = ctx.index.call_stats.get((func.qualname, param.name))
+    if stats is None:
+        return False
+    if stats.has_dynamic_star_call:
+        return True
+    for obs in stats.observations:
+        if obs.observed_type is None:
+            return True
+        if not any(matches_union_member(obs.observed_type, member) for member in guarded_types):
+            return True
+    return False
+
+
 _MAX_ANY_RETURN_UNION_MEMBERS = 3
 
 
