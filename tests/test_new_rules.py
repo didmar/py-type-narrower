@@ -1195,3 +1195,46 @@ def get_dup(flag: bool) -> str:
     assert "def get_mode(flag: bool) -> LocalMode:" in rewritten
     assert "def get_code(ok: bool) -> HttpCode:" in rewritten
     assert 'def get_dup(flag: bool) -> Literal["x", "y"]:' in rewritten
+
+
+def test_extract_literal_alias_for_reused_and_large_literals(tmp_path: Path) -> None:
+    code = """def f1(mode: str) -> int:
+    if mode not in ("fast", "safe"):
+        raise ValueError(mode)
+    return len(mode)
+
+def f2(mode: str) -> int:
+    if mode not in ("fast", "safe"):
+        raise ValueError(mode)
+    return len(mode)
+
+def dispatch(op: str) -> int:
+    if op not in ("a", "b", "c", "d"):
+        raise ValueError(op)
+    return len(op)
+
+def single_small(flag: bool) -> str:
+    return "yes" if flag else "no"
+"""
+    mod = tmp_path / "aliases.py"
+    mod.write_text(code, encoding="utf-8")
+
+    cfg = NarrowerConfig(max_tier=1, extract_literal_alias=True, verify=TyAdapter().is_available())
+    result = analyze_paths(
+        [mod],
+        project_root=tmp_path,
+        config=cfg,
+        options=RunOptions(apply_fixes=True),
+    )
+    assert result.rejected == []
+    rewritten = mod.read_text(encoding="utf-8")
+    assert "from typing import Literal, TypeAlias" in rewritten
+    # Reused 2-value literal extracted once and shared by f1 and f2.
+    assert 'Mode: TypeAlias = Literal["fast", "safe"]' in rewritten
+    assert "def f1(mode: Mode) -> int:" in rewritten
+    assert "def f2(mode: Mode) -> int:" in rewritten
+    # Large (>=4 values) literal extracted.
+    assert 'Op: TypeAlias = Literal["a", "b", "c", "d"]' in rewritten
+    assert "def dispatch(op: Op) -> int:" in rewritten
+    # Single small 2-value literal stays inline.
+    assert 'def single_small(flag: bool) -> Literal["no", "yes"]:' in rewritten

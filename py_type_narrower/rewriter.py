@@ -8,7 +8,12 @@ from typing import TYPE_CHECKING
 
 import libcst as cst
 
-from py_type_narrower.models import NarrowingCandidate, TargetKind, TypedDictScaffold
+from py_type_narrower.models import (
+    LiteralAliasScaffold,
+    NarrowingCandidate,
+    TargetKind,
+    TypedDictScaffold,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -78,6 +83,8 @@ class _NarrowingTransformer(cst.CSTTransformer):
         self.added_literal = False
         self.added_scaffolds: list[TypedDictScaffold] = []
         self._seen_scaffold_names: set[str] = set()
+        self.added_literal_aliases: list[LiteralAliasScaffold] = []
+        self._seen_literal_alias_names: set[str] = set()
         self._by_func: dict[tuple[str | None, str], list[NarrowingCandidate]] = defaultdict(list)
         self._by_attr: dict[tuple[str, str], NarrowingCandidate] = {}
 
@@ -161,6 +168,7 @@ class _NarrowingTransformer(cst.CSTTransformer):
         new_ann = node.annotation.with_changes(annotation=new_expr)
         if cand.needs_literal_import:
             self.added_literal = True
+        self._record_scaffold(cand)
         if cand.drop_none_default and not self._func_stack:
             return node.with_changes(
                 annotation=new_ann,
@@ -274,11 +282,15 @@ class _NarrowingTransformer(cst.CSTTransformer):
         return param.with_changes(annotation=new_ann)
 
     def _record_scaffold(self, cand: NarrowingCandidate) -> None:
-        """Record a TypedDictScaffold once when its candidate is actually applied."""
+        """Record any TypedDict or LiteralAlias scaffold once when its candidate is applied."""
         scaffold = cand.typeddict_scaffold
         if scaffold is not None and scaffold.class_name not in self._seen_scaffold_names:
             self._seen_scaffold_names.add(scaffold.class_name)
             self.added_scaffolds.append(scaffold)
+        lit_alias = cand.literal_alias_scaffold
+        if lit_alias is not None and lit_alias.alias_name not in self._seen_literal_alias_names:
+            self._seen_literal_alias_names.add(lit_alias.alias_name)
+            self.added_literal_aliases.append(lit_alias)
 
 
 def rewrite_module_source(source: str, candidates: list[NarrowingCandidate]) -> str:
@@ -293,6 +305,8 @@ def rewrite_module_source(source: str, candidates: list[NarrowingCandidate]) -> 
 
     if transformer.added_scaffolds:
         modified = _insert_typeddict_scaffolds(modified, transformer.added_scaffolds)
+    if transformer.added_literal_aliases:
+        modified = _insert_literal_aliases(modified, transformer.added_literal_aliases)
 
     needed_imports = _collect_needed_typing_imports(transformer)
     if needed_imports:
@@ -303,8 +317,10 @@ def rewrite_module_source(source: str, candidates: list[NarrowingCandidate]) -> 
 def _collect_needed_typing_imports(transformer: _NarrowingTransformer) -> list[str]:
     """Collect `typing` symbol names required by applied edits in deterministic order."""
     needed: list[str] = []
-    if transformer.added_literal:
+    if transformer.added_literal or transformer.added_literal_aliases:
         needed.append("Literal")
+    if transformer.added_literal_aliases:
+        needed.append("TypeAlias")
     if transformer.added_scaffolds:
         needed.append("TypedDict")
         if any(s.needs_not_required_import for s in transformer.added_scaffolds):
@@ -312,6 +328,22 @@ def _collect_needed_typing_imports(transformer: _NarrowingTransformer) -> list[s
         if any(s.needs_any_import for s in transformer.added_scaffolds):
             needed.append("Any")
     return needed
+
+
+def _insert_literal_aliases(
+    module: cst.Module,
+    aliases: list[LiteralAliasScaffold],
+) -> cst.Module:
+    """Insert extracted `TypeAlias = Literal[...]` definitions above their anchor symbols."""
+    new_body = list(module.body)
+    for alias in aliases:
+        parsed = cst.parse_statement(f"{alias.alias_name}: TypeAlias = {alias.literal_type}\n")
+        stmt = parsed.with_changes(leading_lines=[cst.EmptyLine(), cst.EmptyLine()])
+        anchor_idx = _find_anchor_index(new_body, alias.anchor_symbol)
+        if anchor_idx is None:
+            anchor_idx = _find_import_insertion_index(new_body)
+        new_body.insert(anchor_idx, stmt)
+    return module.with_changes(body=new_body)
 
 
 def _insert_typeddict_scaffolds(

@@ -102,6 +102,15 @@ class TypedDictScaffold:
     needs_any_import: bool = False
 
 
+@dataclass(frozen=True)
+class LiteralAliasScaffold:
+    """Specification for scaffolding a module-level `TypeAlias = Literal[...]` definition."""
+
+    alias_name: str
+    literal_type: str
+    anchor_symbol: str
+
+
 @dataclass
 class NarrowingCandidate:
     """Proposed narrowing of a single parameter, return, or attribute type annotation."""
@@ -125,6 +134,7 @@ class NarrowingCandidate:
     drop_none_default: bool = False
     is_fixable: bool = True
     typeddict_scaffold: TypedDictScaffold | None = None
+    literal_alias_scaffold: LiteralAliasScaffold | None = None
     verification: VerificationStatus = VerificationStatus.UNVERIFIED
     blocking_diagnostics: list[str] = field(default_factory=list)
 

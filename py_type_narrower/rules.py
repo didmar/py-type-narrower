@@ -27,6 +27,7 @@ from py_type_narrower.cst_utils import (
 from py_type_narrower.ignores import is_ignored
 from py_type_narrower.models import (
     EvidenceItem,
+    LiteralAliasScaffold,
     NarrowingCandidate,
     RuleCode,
     TargetKind,
@@ -158,7 +159,126 @@ def run_rules(
             continue
         _evaluate_class_rules(cls, ctx, candidates)
 
-    return _filter_ignored_and_scored(candidates, index, config)
+    filtered = _filter_ignored_and_scored(candidates, index, config)
+    if config.extract_literal_alias and config.literal_style == "literal":
+        _apply_literal_alias_extractions(filtered, index)
+    return filtered
+
+
+_LITERAL_ALIAS_RULES: frozenset[RuleCode] = frozenset(
+    {RuleCode.NT101, RuleCode.NT103, RuleCode.NT104, RuleCode.NT201, RuleCode.NT203}
+)
+_MIN_EXTRACTED_ALIAS_REUSE = 2
+_MIN_EXTRACTED_ALIAS_VALUES = 4
+
+
+def _apply_literal_alias_extractions(
+    candidates: list[NarrowingCandidate],
+    index: CodebaseIndex,
+) -> None:
+    """Extract reused (>=2 uses) or large (>=4 values) inline `Literal[...]` into TypeAliases."""
+    groups: dict[tuple[Path, str], list[NarrowingCandidate]] = {}
+    for cand in candidates:
+        if (
+            cand.is_fixable
+            and cand.needs_literal_import
+            and cand.code in _LITERAL_ALIAS_RULES
+            and cand.suggested_type.startswith("Literal[")
+            and cand.suggested_type.endswith("]")
+        ):
+            groups.setdefault((cand.file, cand.suggested_type), []).append(cand)
+
+    taken_by_module: dict[str, set[str]] = {}
+    for (file_path, lit_type), group in groups.items():
+        if (
+            len(group) < _MIN_EXTRACTED_ALIAS_REUSE
+            and _count_literal_items(lit_type) < _MIN_EXTRACTED_ALIAS_VALUES
+        ):
+            continue
+        group_sorted = sorted(group, key=lambda c: (c.line, c.col))
+        module_name = _module_name_for_file(file_path, index)
+        taken = taken_by_module.setdefault(
+            module_name, _collect_module_taken_names(module_name, index)
+        )
+        alias_name = _make_literal_alias_name(group_sorted, taken)
+        taken.add(alias_name)
+        anchor_symbol = _top_level_symbol_for_candidate(group_sorted[0], module_name)
+        scaffold = LiteralAliasScaffold(
+            alias_name=alias_name,
+            literal_type=lit_type,
+            anchor_symbol=anchor_symbol,
+        )
+        for cand in group_sorted:
+            cand.suggested_type = alias_name
+            cand.literal_alias_scaffold = scaffold
+            cand.evidence.append(
+                EvidenceItem(
+                    kind="extract_literal_alias",
+                    detail=f"Extracted `{alias_name}: TypeAlias = {lit_type}`",
+                )
+            )
+
+
+def _count_literal_items(lit_type: str) -> int:
+    """Count top-level literal elements inside a `Literal[...]` string."""
+    try:
+        expr = cst.parse_expression(lit_type)
+    except cst.ParserSyntaxError:
+        return 0
+    return len(expr.slice) if isinstance(expr, cst.Subscript) else 0
+
+
+def _module_name_for_file(file_path: Path, index: CodebaseIndex) -> str:
+    """Look up the module name associated with `file_path` in `index`."""
+    resolved = file_path.resolve()
+    for fn in index.functions.values():
+        if fn.file.resolve() == resolved:
+            return fn.module_name
+    for cls in index.classes.values():
+        if cls.file.resolve() == resolved:
+            return cls.module_name
+    return file_path.stem
+
+
+def _collect_module_taken_names(module_name: str, index: CodebaseIndex) -> set[str]:
+    """Collect class, function, import, and alias names already used in `module_name`."""
+    taken: set[str] = set(index.module_imports.get(module_name, ()))
+    taken.update(index.module_literal_aliases.get(module_name, ()))
+    taken.update(index.module_typevars.get(module_name, ()))
+    for cls in index.classes.values():
+        if cls.module_name == module_name:
+            taken.add(cls.name)
+    for fn in index.functions.values():
+        if fn.module_name == module_name and not fn.is_method:
+            taken.add(fn.name)
+    return taken
+
+
+def _make_literal_alias_name(group: list[NarrowingCandidate], taken: set[str]) -> str:
+    """Choose a clean, collision-free PascalCase TypeAlias name for a literal group."""
+    target_names = {c.target_name for c in group if c.target_name}
+    if len(target_names) == 1:
+        base = _to_pascal_case(next(iter(target_names)))
+    else:
+        first_sym = group[0].symbol.rsplit(".", maxsplit=1)[-1]
+        base = _to_pascal_case(first_sym)
+    if not base:
+        base = "Literal"
+    candidates = [f"{base}Literal" if base in taken else base, f"{base}Literal", f"{base}Type"]
+    for name in candidates:
+        if name not in taken:
+            return name
+    idx = 2
+    while f"{base}Literal{idx}" in taken:
+        idx += 1
+    return f"{base}Literal{idx}"
+
+
+def _top_level_symbol_for_candidate(cand: NarrowingCandidate, module_name: str) -> str:
+    """Extract the top-level class or function name from `cand.symbol`."""
+    prefix = f"{module_name}."
+    rel = cand.symbol.removeprefix(prefix)
+    return rel.split(".", maxsplit=1)[0]
 
 
 def _evaluate_function_rules(

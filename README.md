@@ -80,6 +80,7 @@ Other options:
 - `--closed-world` — Use this for applications or internal services where all callers live in the repo (as opposed to a public library). Unlocks narrowing on public functions and methods.
 - `--unsafe-fixes` — Also apply Tier 2 fixes inferred from call sites across your codebase (`fix` only applies local Tier 1 fixes by default).
 - `--scaffold-typeddict` — Generate `TypedDict` classes for functions returning or accepting fixed-key `dict`s (otherwise reported as advisory suggestions).
+- `--extract-literal-alias` — Extract reused (≥2 occurrences in a file) or large (≥4 values) `Literal[...]` narrowings into module-level `TypeAlias` definitions.
 - `--literal-style` — Choose how closed `str`/`int` value domains are reported: `literal` (default, narrows to `Literal[...]`) or `enum` (emits advisory suggestions for `StrEnum`/`IntEnum`/`Enum` or matching in-scope enums instead of inserting `Literal[...]`). Pair with `--[no-]use-strenum` and `--[no-]use-intenum` (both default to `true`) to choose between `StrEnum`/`IntEnum` and plain `Enum` independently for `str` and `int` domains.
 - `--changed` / `--diff-base main` — Only check or fix files modified in git or on the current branch, which is useful for gradual adoption or CI.
 - `--exclude` — Exclude directories, files, or glob patterns from indexing (repeatable). For example, pass `--exclude tests` if your test suite is not type-checked and you don't want test calls (such as `pytest.raises` error-path tests) to suppress narrowing.
