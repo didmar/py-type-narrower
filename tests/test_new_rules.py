@@ -1483,3 +1483,63 @@ def maybe_fail(flag: bool) -> None:
     assert "def abort_branch(flag: bool) -> Never:" in rewritten
     assert "def not_impl() -> None:" in rewritten
     assert "def maybe_fail(flag: bool) -> None:" in rewritten
+
+
+def test_nt207_callsite_any_and_object_params_and_fields(tmp_path: Path) -> None:
+    (tmp_path / "hidden.py").write_text("class Secret:\n    pass\n", encoding="utf-8")
+    mod = tmp_path / "nt207.py"
+    mod.write_text(
+        """from dataclasses import dataclass
+from typing import Any
+
+class Item:
+    pass
+
+@dataclass
+class Box:
+    payload: Any
+
+def _process(val: Any, opt: object = None) -> int:
+    _ = (val, opt)
+    return 1
+
+def _unimported(val: Any) -> None:
+    _ = val
+
+def caller() -> None:
+    _process(Item(), "a")
+    _process(Item(), "b")
+    Box(Item())
+    Box(Item())
+""",
+        encoding="utf-8",
+    )
+    caller2 = tmp_path / "caller2.py"
+    caller2.write_text(
+        """from hidden import Secret
+from nt207 import _unimported
+
+def run() -> None:
+    _unimported(Secret())
+    _unimported(Secret())
+""",
+        encoding="utf-8",
+    )
+
+    index = index_files([tmp_path / "hidden.py", mod, caller2], project_root=tmp_path)
+    cands = run_rules(index, NarrowerConfig(max_tier=2, closed_world=True), target_files={mod})
+    nt207 = {
+        (c.symbol.rsplit(".", maxsplit=1)[-1], c.target_name): c
+        for c in cands
+        if c.code == RuleCode.NT207
+    }
+
+    assert nt207[("_process", "val")].suggested_type == "Item"
+    assert nt207[("_process", "opt")].suggested_type == "str | None"
+    assert nt207[("Box", "payload")].suggested_type == "Item"
+    # `Secret` is not imported in `nt207.py`, so `_unimported` must NOT be narrowed to `Secret`!
+    assert ("_unimported", "val") not in nt207
+
+    rewritten = rewrite_module_source(mod.read_text(encoding="utf-8"), list(nt207.values()))
+    assert "    payload: Item\n" in rewritten
+    assert "def _process(val: Item, opt: str | None = None) -> int:" in rewritten

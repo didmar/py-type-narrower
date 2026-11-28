@@ -112,6 +112,7 @@ Rules are split into two tiers: **Tier 1 (Local)** rules prove narrower types fr
 | `NT204` | 2 (Codebase) | Parameter union `A \| B \| C` has unused branch(es) across callers | Unsafe |
 | `NT205` | 2 (Codebase) | Boolean parameter always receives a single constant (`True` or `False`) | Unsafe |
 | `NT206` | 2 (Codebase) | Call-site structured `dict` parameter narrows to an existing `TypedDict`, `dict[Literal[...], V]`, or reports/scaffolds a `TypedDict` (`--scaffold-typeddict`) | Unsafe* |
+| `NT207` | 2 (Codebase) | Call-site `Any` or `object` parameter or structured model field only receives concrete visible type(s) across callers | Unsafe |
 
 *\* `NT109` and `NT206` auto-fix directly when matching an existing `TypedDict` or `dict[Literal[...], V]`; generating a new `TypedDict` is advisory unless `--scaffold-typeddict` is passed.*
 

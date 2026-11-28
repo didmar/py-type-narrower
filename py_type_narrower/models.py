@@ -40,6 +40,7 @@ class RuleCode(StrEnum):
     NT204 = "NT204"  # Tier 2: Call-site union parameter A | B | C has unused branch(es)
     NT205 = "NT205"  # Tier 2: Constant bool parameter -> Literal[True] / Literal[False]
     NT206 = "NT206"  # Tier 2: Call-site structured dict param -> TypedDict or dict[Literal[...], V]
+    NT207 = "NT207"  # Tier 2: Call-site Any / object parameter or field -> concrete type(s)
 
     @property
     def tier(self) -> Tier:

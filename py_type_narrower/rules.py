@@ -508,7 +508,9 @@ def _evaluate_class_rules(
     """Run Tier 1 (NT104) and Tier 2 (NT203) rules on a single ClassInfo."""
     if ctx.config.max_tier >= Tier.LOCAL and RuleCode.NT104 in ctx.active:
         out.extend(_rule_nt104_always_initialized_attrs(cls, ctx))
-    if ctx.config.max_tier >= Tier.WHOLE_REPO and RuleCode.NT203 in ctx.active:
+    if ctx.config.max_tier >= Tier.WHOLE_REPO and (
+        RuleCode.NT203 in ctx.active or RuleCode.NT207 in ctx.active
+    ):
         out.extend(_rule_nt203_structured_fields(cls, ctx))
 
 
@@ -550,11 +552,13 @@ def _run_tier2_function_rules(
     """Evaluate whole-repo call-site function rules (NT201, NT204, NT202, NT205, NT206)."""
     if _skip_param_narrowing_for_hierarchy(func):
         return
-    nt101_params = {
-        c.target_name for c in out if c.symbol == func.qualname and c.code == RuleCode.NT101
+    tier1_params = {
+        c.target_name
+        for c in out
+        if c.symbol == func.qualname and c.code in {RuleCode.NT101, RuleCode.NT110}
     }
     for param in _non_receiver_params(func):
-        if param.name in nt101_params:
+        if param.name in tier1_params:
             continue
         guarded = _extract_nt101_matching_literals(func, param, ctx.index)
         if guarded is not None and _has_incompatible_nt101_caller(func, param, guarded[0], ctx):
@@ -580,6 +584,7 @@ def _evaluate_param_tier2(
         (RuleCode.NT202, _rule_nt202_unused_optional_param),
         (RuleCode.NT205, _rule_nt205_constant_bool_param),
         (RuleCode.NT206, _rule_nt206_callsite_structured_dict),
+        (RuleCode.NT207, _rule_nt207_callsite_any_param),
     )
     for code, rule_fn in rules:
         if code not in ctx.active:
@@ -1836,29 +1841,6 @@ _BUILTIN_TYPE_NAMES: frozenset[str] = frozenset(
 _IDENT_TOKEN_RE = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*\b")
 
 
-def _has_unbound_typevar(
-    observed_types: set[str],
-    func: FunctionInfo,
-    index: CodebaseIndex,
-) -> bool:
-    """Return True if any observed type references a TypeVar not bound on `func` or its class."""
-    mod_tvs = index.module_typevars.get(func.module_name)
-    if not mod_tvs:
-        return False
-    bound: set[str] = set()
-    for p in func.parameters:
-        if p.annotation_str:
-            bound.update(_IDENT_TOKEN_RE.findall(p.annotation_str))
-    if func.class_name is not None:
-        cls_info = index.classes.get(f"{func.module_name}.{func.class_name}")
-        if cls_info is not None:
-            bound.update(cls_info.base_type_args)
-    unbound = mod_tvs - bound
-    if not unbound:
-        return False
-    return any(token in unbound for typ in observed_types for token in _IDENT_TOKEN_RE.findall(typ))
-
-
 def _rule_nt109_structured_dict_return(
     func: FunctionInfo,
     ctx: _RuleEvalContext,
@@ -2187,15 +2169,6 @@ def _make_scaffold_class_name(
     while f"{base_name}{suffix}" in used:
         suffix += 1
     return f"{base_name}{suffix}"
-
-
-def _module_visible_type_names(module_name: str, index: CodebaseIndex) -> set[str]:
-    """Collect class names and imported symbols visible at top level in `module_name`."""
-    names: set[str] = set(index.module_imports.get(module_name, {}).keys())
-    for cls in index.classes.values():
-        if cls.module_name == module_name:
-            names.add(cls.name)
-    return names
 
 
 def _to_pascal_case(raw: str) -> str:
@@ -2535,12 +2508,17 @@ def _rule_nt203_structured_fields(
     if _class_has_subclasses(cls, ctx.index):
         return []
 
+    checkers = []
+    if RuleCode.NT203 in ctx.active:
+        checkers.extend((_check_field_not_required, _check_field_literal, _check_field_optional))
+    if RuleCode.NT207 in ctx.active:
+        checkers.append(_check_field_any)
     results: list[NarrowingCandidate] = []
     for fld in cls.fields:
         stats = ctx.index.field_stats.get((cls.qualname, fld.name))
         if stats is None or not stats.observations or stats.has_dynamic_star_call:
             continue
-        for checker in (_check_field_not_required, _check_field_literal, _check_field_optional):
+        for checker in checkers:
             cand = checker(cls, fld, stats, ctx)
             if cand is not None:
                 results.append(cand)
@@ -2958,6 +2936,212 @@ def _check_field_optional(
         score=score,
         is_public=not cls.is_private,
         drop_none_default=fld.default_is_none,
+    )
+
+
+def _rule_nt207_callsite_any_param(
+    func: FunctionInfo,
+    param: ParamInfo,
+    stats: ParamCallStats,
+    ctx: _RuleEvalContext,
+) -> NarrowingCandidate | None:
+    """NT207: Call-site `Any` / `object` parameter only receives concrete visible type(s)."""
+    if param.annotation_str is None or param.annotation_str.strip() not in _ANY_OR_OBJECT_TYPES:
+        return None
+    observed = _collect_concrete_callsite_types(
+        stats=stats,
+        has_default=param.has_default,
+        default_type=param.default_type,
+        module_name=func.module_name,
+        index=ctx.index,
+    )
+    if observed is None or _has_unbound_typevar(observed, func, ctx.index):
+        return None
+
+    ordered = sorted(t for t in observed if t != "None")
+    if "None" in observed:
+        ordered.append("None")
+    suggested = format_union_type(ordered)
+    explicit_calls = len(stats.observations)
+    only_test = all(obs.is_test_caller for obs in stats.observations)
+    score, notes = score_tier2_unused_optional_param(
+        OptionalParamScoreContext(
+            is_private=func.is_private,
+            closed_world=ctx.config.closed_world,
+            call_count=explicit_calls,
+            min_call_sites=ctx.config.min_call_sites,
+            only_test_callers=only_test,
+            has_none_default=False,
+        )
+    )
+    return NarrowingCandidate(
+        code=RuleCode.NT207,
+        tier=Tier.WHOLE_REPO,
+        file=func.file,
+        line=param.line,
+        col=param.col,
+        symbol=func.qualname,
+        target_kind=TargetKind.PARAMETER,
+        target_name=param.name,
+        current_type=param.annotation_str,
+        suggested_type=suggested,
+        needs_literal_import=False,
+        message=(
+            f"Parameter `{param.name}` in `{func.name}` is `{param.annotation_str}`, "
+            f"but callers only pass `{suggested}` across {explicit_calls} call(s)"
+        ),
+        evidence=[
+            EvidenceItem(
+                kind="call_sites",
+                detail=f"Observed {explicit_calls} call(s) with types: {', '.join(ordered)}",
+            ),
+            *(EvidenceItem(kind="score_factor", detail=note) for note in notes),
+        ],
+        score=score,
+        is_public=not func.is_private,
+    )
+
+
+def _has_unbound_typevar(
+    observed_types: set[str],
+    func: FunctionInfo,
+    index: CodebaseIndex,
+) -> bool:
+    """Return True if any observed type references a TypeVar not bound on `func` or its class."""
+    mod_tvs = index.module_typevars.get(func.module_name)
+    if not mod_tvs:
+        return False
+    bound: set[str] = set()
+    for p in func.parameters:
+        if p.annotation_str:
+            bound.update(_IDENT_TOKEN_RE.findall(p.annotation_str))
+    if func.class_name is not None:
+        cls_info = index.classes.get(f"{func.module_name}.{func.class_name}")
+        if cls_info is not None:
+            bound.update(cls_info.base_type_args)
+    unbound = mod_tvs - bound
+    if not unbound:
+        return False
+    return any(token in unbound for typ in observed_types for token in _IDENT_TOKEN_RE.findall(typ))
+
+
+def _check_field_any(
+    cls: ClassInfo,
+    fld: FieldInfo,
+    stats: ParamCallStats,
+    ctx: _RuleEvalContext,
+) -> NarrowingCandidate | None:
+    """NT207: Structured model field typed `Any` / `object` only receives concrete visible type(s)."""
+    if fld.annotation_str.strip() not in _ANY_OR_OBJECT_TYPES:
+        return None
+    default_type: str | None = None
+    if fld.default_is_none:
+        default_type = "None"
+    elif fld.default_literal is not None:
+        default_type = fld.default_literal.kind
+    observed = _collect_concrete_callsite_types(
+        stats=stats,
+        has_default=fld.has_default,
+        default_type=default_type,
+        module_name=cls.module_name,
+        index=ctx.index,
+    )
+    if observed is None:
+        return None
+
+    ordered = sorted(t for t in observed if t != "None")
+    if "None" in observed:
+        ordered.append("None")
+    suggested = format_union_type(ordered)
+    explicit_calls = len(stats.observations)
+    only_test = all(obs.is_test_caller for obs in stats.observations)
+    score, notes = score_tier2_unused_optional_param(
+        OptionalParamScoreContext(
+            is_private=cls.is_private,
+            closed_world=ctx.config.closed_world,
+            call_count=explicit_calls,
+            min_call_sites=ctx.config.min_call_sites,
+            only_test_callers=only_test,
+            has_none_default=False,
+        )
+    )
+    return NarrowingCandidate(
+        code=RuleCode.NT207,
+        tier=Tier.WHOLE_REPO,
+        file=cls.file,
+        line=fld.line,
+        col=fld.col,
+        symbol=cls.qualname,
+        target_kind=TargetKind.ATTRIBUTE,
+        target_name=fld.name,
+        current_type=fld.annotation_str,
+        suggested_type=suggested,
+        needs_literal_import=False,
+        message=(
+            f"Field `{cls.name}.{fld.name}` is `{fld.annotation_str}`, "
+            f"but instantiations only pass `{suggested}` across {explicit_calls} call(s)"
+        ),
+        evidence=[
+            EvidenceItem(
+                kind="call_sites",
+                detail=f"Observed {explicit_calls} instantiation(s) with types: {', '.join(ordered)}",
+            ),
+            *(EvidenceItem(kind="score_factor", detail=note) for note in notes),
+        ],
+        score=score,
+        is_public=not cls.is_private,
+    )
+
+
+def _collect_concrete_callsite_types(
+    *,
+    stats: ParamCallStats,
+    has_default: bool,
+    default_type: str | None,
+    module_name: str,
+    index: CodebaseIndex,
+) -> set[str] | None:
+    """Collect concrete, module-visible observed types across call sites for NT207."""
+    visible = _module_visible_type_names(module_name, index)
+    observed: set[str] = set()
+    for obs in stats.observations:
+        typ = obs.observed_type
+        if (
+            typ is None
+            or typ in _ANY_OR_OBJECT_TYPES
+            or typ in _BARE_GENERIC_CONTAINERS
+            or not _all_type_tokens_visible(typ, visible)
+        ):
+            return None
+        observed.add(typ)
+    if has_default or stats.omitted_count > 0:
+        if (
+            default_type is None
+            or default_type in _ANY_OR_OBJECT_TYPES
+            or default_type in _BARE_GENERIC_CONTAINERS
+            or not _all_type_tokens_visible(default_type, visible)
+        ):
+            return None
+        observed.add(default_type)
+    if not observed or observed == {"None"} or len(observed) > _MAX_ANY_RETURN_UNION_MEMBERS:
+        return None
+    return observed
+
+
+def _module_visible_type_names(module_name: str, index: CodebaseIndex) -> set[str]:
+    """Collect class names and imported symbols visible at top level in `module_name`."""
+    names: set[str] = set(index.module_imports.get(module_name, {}).keys())
+    for cls in index.classes.values():
+        if cls.module_name == module_name:
+            names.add(cls.name)
+    return names
+
+
+def _all_type_tokens_visible(type_str: str, visible_names: set[str]) -> bool:
+    """Return True if every identifier token in `type_str` is a builtin or in-scope symbol."""
+    tokens = _IDENT_TOKEN_RE.findall(type_str)
+    return bool(tokens) and all(
+        tok in _BUILTIN_TYPE_NAMES or tok in visible_names for tok in tokens
     )
 
 
