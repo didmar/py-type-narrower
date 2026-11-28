@@ -37,7 +37,30 @@ OPEN_DOMAIN_PARAM_NAMES: frozenset[str] = frozenset(
         "warning",
         "prefix",
         "suffix",
+        "count",
+        "size",
+        "default",
+        "stacklevel",
+        "timeout",
+        "retries",
+        "limit",
+        "port",
+        "width",
+        "height",
+        "index",
+        "length",
     }
+)
+
+OPEN_DOMAIN_PARAM_SUFFIXES: tuple[str, ...] = (
+    "_count",
+    "_size",
+    "_limit",
+    "_timeout",
+    "_width",
+    "_height",
+    "_length",
+    "_retries",
 )
 
 
@@ -162,11 +185,17 @@ def score_tier2_callsite_literal(ctx: CallSiteScoreContext) -> tuple[int, list[s
         score -= 25
         notes.append(f"-25 fewer than {ctx.min_call_sites} call sites")
 
-    if ctx.param_name.lower() in OPEN_DOMAIN_PARAM_NAMES:
+    if _is_open_domain_param_name(ctx.param_name):
         score -= 15
         notes.append(f"-15 parameter name `{ctx.param_name}` suggests open-ended data")
 
     return (_clamp_score(score), notes)
+
+
+def _is_open_domain_param_name(name: str) -> bool:
+    """Return True if a parameter/field name indicates an open-ended string or numeric scalar."""
+    lower = name.lower()
+    return lower in OPEN_DOMAIN_PARAM_NAMES or lower.endswith(OPEN_DOMAIN_PARAM_SUFFIXES)
 
 
 def score_tier2_unused_optional_param(ctx: OptionalParamScoreContext) -> tuple[int, list[str]]:

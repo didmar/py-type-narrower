@@ -341,7 +341,7 @@ def _emit(mode: str = "a") -> None:
 
 @dataclass
 class Cfg:
-    retries: int = 1
+    version: int = 1
 
 def caller() -> None:
     _emit()
@@ -353,7 +353,7 @@ def caller() -> None:
     Cfg()
     Cfg()
     Cfg()
-    Cfg(retries=2)
+    Cfg(version=2)
 """,
         encoding="utf-8",
     )

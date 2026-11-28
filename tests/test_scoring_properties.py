@@ -186,3 +186,38 @@ def test_canonical_score_ranges() -> None:
         )
     )
     assert single_call_private < 50
+
+
+def test_open_domain_numeric_param_names_and_suffixes_penalized() -> None:
+    base_ctx = CallSiteScoreContext(
+        is_private=True,
+        closed_world=True,
+        call_count=2,
+        unique_value_count=2,
+        min_call_sites=2,
+        only_test_callers=False,
+        has_body_corroboration=False,
+        param_name="direction",
+    )
+    neutral_score, neutral_notes = score_tier2_callsite_literal(base_ctx)
+    assert neutral_score == 70
+    assert not any("open-ended" in note for note in neutral_notes)
+
+    for open_name in (
+        "stacklevel",
+        "count",
+        "default",
+        "tab_size",
+        "expected_param_count",
+        "max_retries",
+    ):
+        penalized_score, notes = score_tier2_callsite_literal(
+            replace(base_ctx, param_name=open_name)
+        )
+        assert penalized_score == neutral_score - 15
+        assert any("open-ended" in note for note in notes)
+
+    for closed_name in ("direction", "status_code", "fd", "base", "indent"):
+        score, notes = score_tier2_callsite_literal(replace(base_ctx, param_name=closed_name))
+        assert score == neutral_score
+        assert not any("open-ended" in note for note in notes)
