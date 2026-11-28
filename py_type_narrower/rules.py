@@ -1771,7 +1771,8 @@ def _rule_nt201_callsite_literal(
     ):
         return None
 
-    total_calls = len(stats.observations) + stats.omitted_count
+    explicit_calls = len(stats.observations)
+    total_calls = explicit_calls + stats.omitted_count
     only_test = all(obs.is_test_caller for obs in stats.observations)
     guard = func.body_facts.param_guards.get(param.name)
     has_body_corr = bool(guard is not None and (guard.soft_literals & unique_lits))
@@ -1780,7 +1781,7 @@ def _rule_nt201_callsite_literal(
         CallSiteScoreContext(
             is_private=func.is_private,
             closed_world=ctx.config.closed_world,
-            call_count=total_calls,
+            call_count=explicit_calls,
             unique_value_count=len(unique_lits),
             min_call_sites=ctx.config.min_call_sites,
             only_test_callers=only_test,
@@ -2062,13 +2063,14 @@ def _check_field_literal(
     ):
         return None
 
-    total_calls = len(stats.observations) + stats.omitted_count
+    explicit_calls = len(stats.observations)
+    total_calls = explicit_calls + stats.omitted_count
     only_test = all(obs.is_test_caller for obs in stats.observations)
     score, notes = score_tier2_callsite_literal(
         CallSiteScoreContext(
             is_private=cls.is_private,
             closed_world=config.closed_world,
-            call_count=total_calls,
+            call_count=explicit_calls,
             unique_value_count=len(unique_lits),
             min_call_sites=config.min_call_sites,
             only_test_callers=only_test,

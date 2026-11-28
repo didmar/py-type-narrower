@@ -329,3 +329,44 @@ def caller(maybe: int | None) -> None:
     assert by_target[("emit", "topic", RuleCode.NT201)].suggested_type == (
         'Literal["started", "stopped"]'
     )
+
+
+def test_nt201_and_nt203_score_explicit_calls_not_omitted_defaults(tmp_path: Path) -> None:
+    mod = tmp_path / "defaults.py"
+    mod.write_text(
+        """from dataclasses import dataclass
+
+def _emit(mode: str = "a") -> None:
+    _ = mode
+
+@dataclass
+class Cfg:
+    retries: int = 1
+
+def caller() -> None:
+    _emit()
+    _emit()
+    _emit()
+    _emit()
+    _emit("b")
+    Cfg()
+    Cfg()
+    Cfg()
+    Cfg()
+    Cfg(retries=2)
+""",
+        encoding="utf-8",
+    )
+    index = index_files([mod], project_root=tmp_path)
+    cands = run_rules(index, NarrowerConfig(max_tier=2, closed_world=True))
+    by_code = {c.code: c for c in cands}
+
+    # Both have 1 explicit call + 4 omitted defaults: default stays in Literal[...] for soundness,
+    # but scoring uses explicit_calls=1 (< min_call_sites=2), so it gets -25 instead of +15.
+    assert by_code[RuleCode.NT201].suggested_type == 'Literal["a", "b"]'
+    assert by_code[RuleCode.NT201].score == 45
+    assert any("fewer than 2 call sites" in ev.detail for ev in by_code[RuleCode.NT201].evidence)
+
+    assert by_code[RuleCode.NT203].suggested_type == "Literal[1, 2]"
+    assert by_code[RuleCode.NT203].score == 45
+    assert any("fewer than 2 call sites" in ev.detail for ev in by_code[RuleCode.NT203].evidence)
