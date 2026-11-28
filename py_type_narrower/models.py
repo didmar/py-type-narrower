@@ -111,6 +111,18 @@ class LiteralAliasScaffold:
     anchor_symbol: str
 
 
+@dataclass(frozen=True)
+class EnumScaffold:
+    """Specification for scaffolding a StrEnum/IntEnum and rewriting local return/attr literals."""
+
+    class_name: str
+    base_class: str  # "StrEnum" or "IntEnum"
+    members: tuple[tuple[str, str | int], ...]  # (MEMBER_NAME, raw_value)
+    anchor_symbol: str
+    define_class: bool = True
+    attr_name: str | None = None
+
+
 @dataclass
 class NarrowingCandidate:
     """Proposed narrowing of a single parameter, return, or attribute type annotation."""
@@ -135,6 +147,7 @@ class NarrowingCandidate:
     is_fixable: bool = True
     typeddict_scaffold: TypedDictScaffold | None = None
     literal_alias_scaffold: LiteralAliasScaffold | None = None
+    enum_scaffold: EnumScaffold | None = None
     verification: VerificationStatus = VerificationStatus.UNVERIFIED
     blocking_diagnostics: list[str] = field(default_factory=list)
 

@@ -8,7 +8,9 @@ from typing import TYPE_CHECKING
 
 import libcst as cst
 
+from py_type_narrower.cst_utils import extract_literal
 from py_type_narrower.models import (
+    EnumScaffold,
     LiteralAliasScaffold,
     NarrowingCandidate,
     TargetKind,
@@ -74,6 +76,95 @@ def compute_unified_diffs(
     return diffs
 
 
+class _ReturnLiteralToEnumTransformer(cst.CSTTransformer):
+    """Rewrite constant return literals inside one function body to `<Enum>.<MEMBER>`."""
+
+    def __init__(self, scaffold: EnumScaffold) -> None:
+        self._class_name = scaffold.class_name
+        self._value_to_member: dict[tuple[type, str | int], str] = {
+            (type(val), val): member for member, val in scaffold.members
+        }
+
+    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:  # noqa: ARG002, N802
+        return False
+
+    def visit_ClassDef(self, node: cst.ClassDef) -> bool:  # noqa: ARG002, N802
+        return False
+
+    def leave_Return(  # noqa: N802
+        self,
+        original_node: cst.Return,  # noqa: ARG002
+        updated_node: cst.Return,
+    ) -> cst.Return:
+        if updated_node.value is None:
+            return updated_node
+        replaced = _replace_literal_expr_with_enum(
+            updated_node.value, self._class_name, self._value_to_member
+        )
+        return updated_node.with_changes(value=replaced)
+
+
+class _AttrLiteralToEnumTransformer(cst.CSTTransformer):
+    """Rewrite literal writes to targeted class attributes to `<Enum>.<MEMBER>`."""
+
+    def __init__(self, scaffolds_by_attr: dict[str, EnumScaffold]) -> None:
+        self._maps: dict[str, tuple[str, dict[tuple[type, str | int], str]]] = {
+            attr: (
+                scaf.class_name,
+                {(type(val), val): member for member, val in scaf.members},
+            )
+            for attr, scaf in scaffolds_by_attr.items()
+        }
+        self._func_depth = 0
+
+    def visit_ClassDef(self, node: cst.ClassDef) -> bool:  # noqa: ARG002, N802
+        return False
+
+    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:  # noqa: ARG002, N802
+        self._func_depth += 1
+        return self._func_depth == 1
+
+    def leave_FunctionDef(  # noqa: N802
+        self,
+        original_node: cst.FunctionDef,  # noqa: ARG002
+        updated_node: cst.FunctionDef,
+    ) -> cst.FunctionDef:
+        self._func_depth -= 1
+        return updated_node
+
+    def leave_Assign(  # noqa: N802
+        self,
+        original_node: cst.Assign,  # noqa: ARG002
+        updated_node: cst.Assign,
+    ) -> cst.Assign:
+        if self._func_depth != 1 or len(updated_node.targets) != 1:
+            return updated_node
+        attr = _extract_self_attr_name(updated_node.targets[0].target)
+        if attr is None or attr not in self._maps:
+            return updated_node
+        cls_name, val_map = self._maps[attr]
+        replaced = _replace_literal_expr_with_enum(updated_node.value, cls_name, val_map)
+        return updated_node.with_changes(value=replaced)
+
+    def leave_AnnAssign(  # noqa: N802
+        self,
+        original_node: cst.AnnAssign,  # noqa: ARG002
+        updated_node: cst.AnnAssign,
+    ) -> cst.AnnAssign:
+        if updated_node.value is None:
+            return updated_node
+        attr: str | None = None
+        if self._func_depth == 0 and isinstance(updated_node.target, cst.Name):
+            attr = updated_node.target.value
+        elif self._func_depth == 1:
+            attr = _extract_self_attr_name(updated_node.target)
+        if attr is None or attr not in self._maps:
+            return updated_node
+        cls_name, val_map = self._maps[attr]
+        replaced = _replace_literal_expr_with_enum(updated_node.value, cls_name, val_map)
+        return updated_node.with_changes(value=replaced)
+
+
 class _NarrowingTransformer(cst.CSTTransformer):
     """Apply parameter, return, and attribute narrowing edits to matching CST nodes."""
 
@@ -85,6 +176,9 @@ class _NarrowingTransformer(cst.CSTTransformer):
         self._seen_scaffold_names: set[str] = set()
         self.added_literal_aliases: list[LiteralAliasScaffold] = []
         self._seen_literal_alias_names: set[str] = set()
+        self.added_enum_scaffolds: list[EnumScaffold] = []
+        self._seen_enum_scaffold_names: set[str] = set()
+        self._class_enum_rewrites: dict[str, dict[str, EnumScaffold]] = defaultdict(dict)
         self._by_func: dict[tuple[str | None, str], list[NarrowingCandidate]] = defaultdict(list)
         self._by_attr: dict[tuple[str, str], NarrowingCandidate] = {}
 
@@ -106,7 +200,11 @@ class _NarrowingTransformer(cst.CSTTransformer):
         original_node: cst.ClassDef,  # noqa: ARG002
         updated_node: cst.ClassDef,
     ) -> cst.ClassDef:
-        self._class_stack.pop()
+        cls_name = self._class_stack.pop()
+        attr_scaffolds = self._class_enum_rewrites.get(cls_name)
+        if attr_scaffolds:
+            rewriter = _AttrLiteralToEnumTransformer(attr_scaffolds)
+            updated_node = updated_node.with_changes(body=updated_node.body.visit(rewriter))
         return updated_node
 
     def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:  # noqa: N802
@@ -169,6 +267,8 @@ class _NarrowingTransformer(cst.CSTTransformer):
         if cand.needs_literal_import:
             self.added_literal = True
         self._record_scaffold(cand)
+        if cand.enum_scaffold is not None and cand.target_name is not None and self._class_stack:
+            self._class_enum_rewrites[self._class_stack[-1]][cand.target_name] = cand.enum_scaffold
         if cand.drop_none_default and not self._func_stack:
             return node.with_changes(
                 annotation=new_ann,
@@ -215,14 +315,18 @@ class _NarrowingTransformer(cst.CSTTransformer):
 
         new_params = self._update_params(node.params, param_edits) if param_edits else node.params
         new_returns = node.returns
+        new_body = node.body
         if return_edit is not None and node.returns is not None:
             new_expr = cst.parse_expression(return_edit.suggested_type)
             new_returns = node.returns.with_changes(annotation=new_expr)
             if return_edit.needs_literal_import:
                 self.added_literal = True
             self._record_scaffold(return_edit)
+            if return_edit.enum_scaffold is not None:
+                ret_rewriter = _ReturnLiteralToEnumTransformer(return_edit.enum_scaffold)
+                new_body = node.body.visit(ret_rewriter)
 
-        return node.with_changes(params=new_params, returns=new_returns)
+        return node.with_changes(params=new_params, returns=new_returns, body=new_body)
 
     def _update_params(
         self,
@@ -291,6 +395,44 @@ class _NarrowingTransformer(cst.CSTTransformer):
         if lit_alias is not None and lit_alias.alias_name not in self._seen_literal_alias_names:
             self._seen_literal_alias_names.add(lit_alias.alias_name)
             self.added_literal_aliases.append(lit_alias)
+        enum_scaf = cand.enum_scaffold
+        if (
+            enum_scaf is not None
+            and enum_scaf.define_class
+            and enum_scaf.class_name not in self._seen_enum_scaffold_names
+        ):
+            self._seen_enum_scaffold_names.add(enum_scaf.class_name)
+            self.added_enum_scaffolds.append(enum_scaf)
+
+
+def _extract_self_attr_name(node: cst.BaseExpression) -> str | None:
+    """Return `attr` if `node` is `self.<attr>`, else None."""
+    if (
+        isinstance(node, cst.Attribute)
+        and isinstance(node.value, cst.Name)
+        and node.value.value == "self"
+    ):
+        return node.attr.value
+    return None
+
+
+def _replace_literal_expr_with_enum(
+    expr: cst.BaseExpression,
+    class_name: str,
+    value_to_member: dict[tuple[type, str | int], str],
+) -> cst.BaseExpression:
+    """Replace constant literals (including inside IfExp branches) with `ClassName.MEMBER`."""
+    if isinstance(expr, cst.IfExp):
+        return expr.with_changes(
+            body=_replace_literal_expr_with_enum(expr.body, class_name, value_to_member),
+            orelse=_replace_literal_expr_with_enum(expr.orelse, class_name, value_to_member),
+        )
+    lit = extract_literal(expr)
+    if lit is not None and lit.kind in {"str", "int"}:
+        member = value_to_member.get((type(lit.value), lit.value))
+        if member is not None:
+            return cst.Attribute(value=cst.Name(class_name), attr=cst.Name(member))
+    return expr
 
 
 def rewrite_module_source(source: str, candidates: list[NarrowingCandidate]) -> str:
@@ -307,11 +449,41 @@ def rewrite_module_source(source: str, candidates: list[NarrowingCandidate]) -> 
         modified = _insert_typeddict_scaffolds(modified, transformer.added_scaffolds)
     if transformer.added_literal_aliases:
         modified = _insert_literal_aliases(modified, transformer.added_literal_aliases)
+    if transformer.added_enum_scaffolds:
+        modified = _insert_enum_scaffolds(modified, transformer.added_enum_scaffolds)
 
-    needed_imports = _collect_needed_typing_imports(transformer)
-    if needed_imports:
-        modified = _ensure_typing_imports(modified, needed_imports)
+    needed_typing = _collect_needed_typing_imports(transformer)
+    if needed_typing:
+        modified = _ensure_from_imports(modified, "typing", needed_typing)
+    needed_enum = _collect_needed_enum_imports(transformer)
+    if needed_enum:
+        modified = _ensure_from_imports(modified, "enum", needed_enum)
     return modified.code
+
+
+def _collect_needed_enum_imports(transformer: _NarrowingTransformer) -> list[str]:
+    """Collect `enum` base class names required by scaffolded Enum classes."""
+    bases = {s.base_class for s in transformer.added_enum_scaffolds}
+    return [name for name in ("IntEnum", "StrEnum") if name in bases]
+
+
+def _insert_enum_scaffolds(
+    module: cst.Module,
+    scaffolds: list[EnumScaffold],
+) -> cst.Module:
+    """Insert scaffolded StrEnum/IntEnum definitions above their anchor symbols."""
+    new_body = list(module.body)
+    for scaffold in scaffolds:
+        lines = [f"class {scaffold.class_name}({scaffold.base_class}):"]
+        lines.extend(f"    {member} = {value!r}" for member, value in scaffold.members)
+        stmt = cst.parse_statement("\n".join(lines) + "\n").with_changes(
+            leading_lines=[cst.EmptyLine(), cst.EmptyLine()]
+        )
+        anchor_idx = _find_anchor_index(new_body, scaffold.anchor_symbol)
+        if anchor_idx is None:
+            anchor_idx = _find_import_insertion_index(new_body)
+        new_body.insert(anchor_idx, stmt)
+    return module.with_changes(body=new_body)
 
 
 def _collect_needed_typing_imports(transformer: _NarrowingTransformer) -> list[str]:
@@ -403,8 +575,12 @@ def _build_typeddict_statement(
     return stmt.with_changes(leading_lines=[cst.EmptyLine(), cst.EmptyLine()])
 
 
-def _ensure_typing_imports(module: cst.Module, needed_names: list[str]) -> cst.Module:
-    """Ensure every name in `needed_names` is imported from `typing`."""
+def _ensure_from_imports(
+    module: cst.Module,
+    module_name: str,
+    needed_names: list[str],
+) -> cst.Module:
+    """Ensure every name in `needed_names` is imported from `module_name`."""
     existing = _existing_imported_names(module)
     missing = [name for name in needed_names if name not in existing]
     if not missing:
@@ -412,13 +588,13 @@ def _ensure_typing_imports(module: cst.Module, needed_names: list[str]) -> cst.M
 
     new_body = list(module.body)
     for idx, stmt in enumerate(new_body):
-        merged = _try_add_names_to_typing_import(stmt, missing)
+        merged = _try_add_names_to_from_import(stmt, module_name, missing)
         if merged is not None:
             new_body[idx] = merged
             return module.with_changes(body=new_body)
 
     insert_idx = _find_import_insertion_index(new_body)
-    import_stmt = cst.parse_statement(f"from typing import {', '.join(missing)}\n")
+    import_stmt = cst.parse_statement(f"from {module_name} import {', '.join(missing)}\n")
     new_body.insert(insert_idx, import_stmt)
     return module.with_changes(body=new_body)
 
@@ -439,17 +615,22 @@ def _existing_imported_names(module: cst.Module) -> set[str]:
     return imported
 
 
-def _try_add_names_to_typing_import(
+def _try_add_names_to_from_import(
     stmt: cst.SimpleStatementLine | cst.BaseCompoundStatement,
+    module_name: str,
     names_to_add: list[str],
 ) -> cst.SimpleStatementLine | None:
-    """If stmt is `from typing import ...`, return a copy with `names_to_add` appended."""
+    """If stmt is `from <module_name> import ...`, return a copy with `names_to_add` appended."""
     if not isinstance(stmt, cst.SimpleStatementLine) or len(stmt.body) != 1:
         return None
     small = stmt.body[0]
     if not isinstance(small, cst.ImportFrom) or isinstance(small.names, cst.ImportStar):
         return None
-    if small.relative or not isinstance(small.module, cst.Name) or small.module.value != "typing":
+    if (
+        small.relative
+        or not isinstance(small.module, cst.Name)
+        or small.module.value != module_name
+    ):
         return None
     aliases = list(small.names)
     aliases.extend(cst.ImportAlias(name=cst.Name(name)) for name in names_to_add)

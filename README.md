@@ -82,6 +82,7 @@ Other options:
 - `--scaffold-typeddict` — Generate `TypedDict` classes for functions returning or accepting fixed-key `dict`s (otherwise reported as advisory suggestions).
 - `--extract-literal-alias` — Extract reused (≥2 occurrences in a file) or large (≥4 values) `Literal[...]` narrowings into module-level `TypeAlias` definitions.
 - `--literal-style` — Choose how closed `str`/`int` value domains are reported: `literal` (default, narrows to `Literal[...]`) or `enum` (emits advisory suggestions for `StrEnum`/`IntEnum`/`Enum` or matching in-scope enums instead of inserting `Literal[...]`). Pair with `--[no-]use-strenum` and `--[no-]use-intenum` (both default to `true`) to choose between `StrEnum`/`IntEnum` and plain `Enum` independently for `str` and `int` domains.
+- `--scaffold-enum` — Under `--literal-style enum`, generate `StrEnum`/`IntEnum` classes (or reuse existing matching ones) and rewrite local `NT103` return and private `NT104` attribute literals to enum members.
 - `--changed` / `--diff-base main` — Only check or fix files modified in git or on the current branch, which is useful for gradual adoption or CI.
 - `--exclude` — Exclude directories, files, or glob patterns from indexing (repeatable). For example, pass `--exclude tests` if your test suite is not type-checked and you don't want test calls (such as `pytest.raises` error-path tests) to suppress narrowing.
 - `--format` — Output format for `check`: `text` (default), `json`, or `sarif` (for editors and GitHub Code Scanning).

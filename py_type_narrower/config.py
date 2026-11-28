@@ -54,6 +54,7 @@ class NarrowerConfig:
     include_test_files: bool = False
     index_project_root: bool = True
     scaffold_typeddict: bool = False
+    scaffold_enum: bool = False
     extract_literal_alias: bool = False
     literal_style: LiteralStyle = "literal"
     use_strenum: bool = True
@@ -108,6 +109,7 @@ def _apply_scalar_options(cfg: NarrowerConfig, section: dict[str, object]) -> No
         ("include-test-files", "include_test_files", bool),
         ("index-project-root", "index_project_root", bool),
         ("scaffold-typeddict", "scaffold_typeddict", bool),
+        ("scaffold-enum", "scaffold_enum", bool),
         ("extract-literal-alias", "extract_literal_alias", bool),
         ("use-strenum", "use_strenum", bool),
         ("use-intenum", "use_intenum", bool),

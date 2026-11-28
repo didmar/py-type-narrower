@@ -174,6 +174,12 @@ def _add_common_options(subparser: argparse.ArgumentParser) -> None:
         help="Generate named TypedDict definitions for NT109/NT206 dict narrowings",
     )
     subparser.add_argument(
+        "--scaffold-enum",
+        action="store_true",
+        default=None,
+        help="Generate StrEnum/IntEnum definitions and rewrite local NT103/NT104 literals under --literal-style enum",
+    )
+    subparser.add_argument(
         "--extract-literal-alias",
         action="store_true",
         default=None,
@@ -268,6 +274,7 @@ def _apply_cli_overrides(config: NarrowerConfig, args: argparse.Namespace) -> No
         ("verify", "verify"),
         ("index_project_root", "index_project_root"),
         ("scaffold_typeddict", "scaffold_typeddict"),
+        ("scaffold_enum", "scaffold_enum"),
         ("extract_literal_alias", "extract_literal_alias"),
         ("literal_style", "literal_style"),
         ("use_strenum", "use_strenum"),

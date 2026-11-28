@@ -208,6 +208,7 @@ class ClassInfo:
     plain_enum_kind: TypingLiteral["str", "int"] | None = None
     enum_members: frozenset[str] = field(default_factory=frozenset)
     enum_values: frozenset[ExtractedLiteral] = field(default_factory=frozenset)
+    enum_member_pairs: tuple[tuple[str, ExtractedLiteral], ...] = ()
     fields: list[FieldInfo] = field(default_factory=list)
     attr_facts: list[ClassAttrFact] = field(default_factory=list)
     base_type_args: frozenset[str] = field(default_factory=frozenset)
@@ -630,8 +631,9 @@ class _DefinitionCollector(cst.CSTVisitor):
         enum_kind = _detect_enum_kind(bases)
         is_plain_enum = enum_kind is None and _is_plain_enum(bases)
         plain_enum_kind: TypingLiteral["str", "int"] | None = None
+        enum_member_pairs: tuple[tuple[str, ExtractedLiteral], ...] = ()
         if enum_kind is not None:
-            enum_members, enum_values = _extract_enum_members(node, enum_kind)
+            enum_members, enum_values, enum_member_pairs = _extract_enum_members(node, enum_kind)
         elif is_plain_enum:
             enum_members, enum_values, plain_enum_kind = _extract_plain_enum_members(node)
         else:
@@ -687,6 +689,7 @@ class _DefinitionCollector(cst.CSTVisitor):
             plain_enum_kind=plain_enum_kind,
             enum_members=enum_members,
             enum_values=enum_values,
+            enum_member_pairs=enum_member_pairs,
             fields=fields,
             attr_facts=attr_facts,
             base_type_args=base_type_args,
@@ -1475,12 +1478,17 @@ def _extract_plain_enum_members(
 def _extract_enum_members(
     node: cst.ClassDef,
     enum_kind: TypingLiteral["str", "int"],
-) -> tuple[frozenset[str], frozenset[ExtractedLiteral]]:
-    """Extract member names and constant literal values from a StrEnum/IntEnum body."""
+) -> tuple[
+    frozenset[str],
+    frozenset[ExtractedLiteral],
+    tuple[tuple[str, ExtractedLiteral], ...],
+]:
+    """Extract member names, constant literal values, and ordered pairs from a StrEnum/IntEnum."""
     if not isinstance(node.body, cst.IndentedBlock):
-        return (frozenset(), frozenset())
+        return (frozenset(), frozenset(), ())
     members: set[str] = set()
     values: set[ExtractedLiteral] = set()
+    pairs: list[tuple[str, ExtractedLiteral]] = []
     has_non_literal_member = False
     for stmt in node.body.body:
         if not isinstance(stmt, cst.SimpleStatementLine):
@@ -1495,10 +1503,12 @@ def _extract_enum_members(
             lit = extract_literal(small.value)
             if lit is not None and lit.kind == enum_kind:
                 values.add(lit)
+                pairs.append((target.value, lit))
             else:
                 has_non_literal_member = True
-    final_values = frozenset() if has_non_literal_member else frozenset(values)
-    return (frozenset(members), final_values)
+    if has_non_literal_member:
+        return (frozenset(members), frozenset(), ())
+    return (frozenset(members), frozenset(values), tuple(pairs))
 
 
 def _extract_typeddict_total(node: cst.ClassDef) -> bool:
