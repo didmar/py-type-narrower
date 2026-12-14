@@ -7,6 +7,10 @@ All notable changes to this project are documented in this file.
 ### Added
 - SARIF output lists every rule in `tool.driver.rules` (description, tier, fix safety), so code-scanning UIs can explain rule IDs.
 
+### Fixed
+- Parameter rules no longer narrow `@singledispatch` base functions or `@<f>.register` implementations, whose annotations select the runtime dispatch target.
+- `NT206` no longer narrows a `dict` parameter whose function body reads or writes a key no caller passes, uses a dynamic key, or calls `update()` on it.
+
 ### Internal
 - `registry.py` is the single source of rule metadata; the README rules table is generated from it (`scripts/sync_readme.py`).
 - Corpus repos are pinned to commit SHAs, and `scripts/corpus_baseline.json` records per-rule verifier outcomes; `scripts/run_corpus.py --baseline` reports drift (`--write-baseline` refreshes it).

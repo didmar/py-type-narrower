@@ -682,3 +682,103 @@ def run() -> None:
     rewritten = rewrite_module_source(mod.read_text(encoding="utf-8"), list(nt207.values()))
     assert "    payload: Item\n" in rewritten
     assert "def _process(val: Item, opt: str | None = None) -> int:" in rewritten
+
+
+def _params_by_rule(cands: list, code: RuleCode) -> dict[tuple[str, str | None], str]:
+    return {
+        (c.symbol.split(".", 1)[1], c.target_name): c.suggested_type
+        for c in cands
+        if c.code == code
+    }
+
+
+def test_nt110_assert_never_decorator_and_other_param(tmp_path: Path) -> None:
+    code = """from typing import Any, assert_never
+
+def deco(fn):
+    return fn
+
+def with_assert_never(x: Any) -> int:
+    if isinstance(x, int):
+        return 1
+    else:
+        assert_never(x)
+
+@deco
+def decorated(x: Any) -> int:
+    if not isinstance(x, int):
+        raise TypeError
+    return x
+
+def guards_second(x: Any, y: Any) -> int:
+    if not isinstance(y, str):
+        raise TypeError
+    return 1
+
+class A:
+    @staticmethod
+    def static(x: Any) -> int:
+        if not isinstance(x, int):
+            raise TypeError
+        return x
+"""
+    cands = run_on_code(tmp_path, code, max_tier=1)
+    assert _params_by_rule(cands, RuleCode.NT110) == {
+        ("with_assert_never", "x"): "int",
+        ("decorated", "x"): "int",
+        ("guards_second", "y"): "str",
+        ("A.static", "x"): "int",
+    }
+
+
+def test_nt206_body_keys_within_observed_keys_still_narrow(tmp_path: Path) -> None:
+    code = """def _total(d: dict[str, int]) -> int:
+    return d["a"] + d.get("b", 0)
+
+_total({"a": 1, "b": 2})
+_total({"a": 3})
+"""
+    cands = run_on_code(tmp_path, code, closed_world=True)
+    assert _params_by_rule(cands, RuleCode.NT206) == {
+        ("_total", "d"): 'dict[Literal["a", "b"], int]',
+    }
+
+
+def test_nt206_disjoint_key_sets_are_advisory_typeddict(tmp_path: Path) -> None:
+    code = """from typing import Any
+
+def _f(d: dict[str, Any]) -> None: ...
+
+_f({"a": 1})
+_f({"b": "x"})
+"""
+    cands = [c for c in run_on_code(tmp_path, code, closed_world=True) if c.code == RuleCode.NT206]
+    assert len(cands) == 1
+    assert cands[0].suggested_type == "TypedDict({'a': NotRequired[int], 'b': NotRequired[str]})"
+    assert cands[0].is_fixable is False
+
+
+def test_nt207_union_of_observed_types_and_open_world_scoring(tmp_path: Path) -> None:
+    code = """from typing import Any
+
+class Item: ...
+
+def _process(val: Any) -> None: ...
+
+def process(val: Any) -> None: ...
+
+_process(Item())
+_process(3)
+process(Item())
+"""
+    open_world = run_on_code(tmp_path, code)
+    assert _params_by_rule(open_world, RuleCode.NT207) == {
+        ("_process", "val"): "Item | int",
+        ("process", "val"): "Item",
+    }
+    closed_world = run_on_code(tmp_path, code, closed_world=True)
+    score = {c.symbol: c.score for c in open_world if c.code == RuleCode.NT207}
+    closed_score = {c.symbol: c.score for c in closed_world if c.code == RuleCode.NT207}
+    # A public function in an open-world repo may have unseen callers: lower confidence.
+    assert score["mod.process"] < closed_score["mod.process"]
+    assert score["mod.process"] < score["mod._process"]

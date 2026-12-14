@@ -82,6 +82,9 @@ from py_type_narrower.ignores import parse_file_ignores
 
 logger = logging.getLogger(__name__)
 
+# Decorators whose wrapped function's parameter annotations select the runtime dispatch target.
+_DISPATCH_DECORATORS = {"singledispatch", "singledispatchmethod", "register"}
+
 
 @dataclass(frozen=True)
 class _DefCollectionConfig:
@@ -289,7 +292,11 @@ class _DefinitionCollector(cst.CSTVisitor):
             if p.annotation_str in {"Any", "typing.Any", "object", "builtins.object"}
         }
 
-        if needs_return_analysis or guard_param_names or type_guard_param_names:
+        dict_param_names = {
+            p.name for p in non_receiver if extract_str_key_dict_annotation(p.annotation_str)
+        }
+
+        if needs_return_analysis or guard_param_names or type_guard_param_names or dict_param_names:
             param_non_none = (
                 {
                     p.name
@@ -319,6 +326,7 @@ class _DefinitionCollector(cst.CSTVisitor):
                     analyze_returns=needs_return_analysis,
                     guard_param_names=guard_param_names,
                     type_guard_param_names=type_guard_param_names,
+                    dict_param_names=dict_param_names,
                 ),
             )
         else:
@@ -340,6 +348,7 @@ class _DefinitionCollector(cst.CSTVisitor):
             is_classmethod=has_decorator(node, {"classmethod"}),
             is_abstract=has_decorator(node, {"abstractmethod"}),
             is_override=has_decorator(node, {"override"}),
+            is_dispatch=has_decorator(node, _DISPATCH_DECORATORS),
             in_protocol_or_abc=current_cls.is_protocol_or_abc if current_cls else False,
             is_test_file=self.is_test_file,
             parameters=params,

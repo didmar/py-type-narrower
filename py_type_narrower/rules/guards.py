@@ -90,9 +90,10 @@ def class_has_subclasses(cls: ClassInfo, index: CodebaseIndex) -> bool:
 
 
 def skip_param_narrowing_for_hierarchy(func: FunctionInfo) -> bool:
-    """Skip contravariant parameter narrowing on overrides, external subclasses, ABCs, or dunders."""
+    """Skip parameter narrowing on overrides, external subclasses, ABCs, dunders, or dispatch."""
     return (
         _may_override_base_contract(func)
+        or func.is_dispatch
         or func.is_abstract
         or func.in_protocol_or_abc
         or _is_data_model_dunder(func)

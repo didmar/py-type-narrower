@@ -54,6 +54,8 @@ from py_type_narrower.scorer import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from py_type_narrower.body_analysis import ParamGuardInfo
     from py_type_narrower.indexer import (
         CodebaseIndex,
@@ -371,7 +373,7 @@ def rule_nt206_callsite_structured_dict(
         return None
 
     shape = aggregate_callsite_dict_shape(stats)
-    if shape is None:
+    if shape is None or not _body_keys_covered(func, param.name, shape.key_presence.keys()):
         return None
 
     resolution = resolve_structured_dict_narrowing(
@@ -830,3 +832,11 @@ def rule_nt205_constant_bool_param(
         is_public=not func.is_private,
         is_single_constant=True,
     )
+
+
+def _body_keys_covered(func: FunctionInfo, param_name: str, observed: Iterable[str]) -> bool:
+    """Return True unless the body uses a dynamic key, or a constant key no caller passes."""
+    if param_name not in func.body_facts.param_dict_keys:
+        return True
+    body_keys = func.body_facts.param_dict_keys[param_name]
+    return body_keys is not None and body_keys <= set(observed)

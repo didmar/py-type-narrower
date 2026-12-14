@@ -108,6 +108,8 @@ class FunctionInfo:
     body_facts: BodyFacts
     return_union_members: tuple[str, ...] | None = None
     in_external_subclass: bool = False
+    # `@singledispatch` base or `@<f>.register` implementation: annotations drive dispatch.
+    is_dispatch: bool = False
     is_overridden: bool = False
     in_base_class: bool = False
 

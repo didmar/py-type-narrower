@@ -8,6 +8,7 @@ from typing import Literal as TypingLiteral
 import libcst as cst
 
 from py_type_narrower.body_analysis.control_flow import extract_body_statements
+from py_type_narrower.body_analysis.dict_keys import collect_param_dict_keys
 from py_type_narrower.body_analysis.model import BodyAnalysisContext, BodyFacts, ReturnSummary
 from py_type_narrower.body_analysis.param_guards import (
     analyze_param_guards,
@@ -45,7 +46,8 @@ def analyze_function_body(
     guards = analyze_param_guards(stmts, param_names, ctx.module_const_dicts) if param_names else {}
     if ctx.type_guard_param_names:
         analyze_type_guards(stmts, ctx.type_guard_param_names, guards)
-    return BodyFacts(returns=returns, param_guards=guards)
+    dict_keys = collect_param_dict_keys(stmts, ctx.dict_param_names) if ctx.dict_param_names else {}
+    return BodyFacts(returns=returns, param_guards=guards, param_dict_keys=dict_keys)
 
 
 def extract_module_const_dicts(module: cst.Module) -> dict[str, set[ExtractedLiteral]]:

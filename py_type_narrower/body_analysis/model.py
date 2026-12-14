@@ -67,6 +67,8 @@ class BodyFacts:
 
     returns: ReturnSummary
     param_guards: dict[str, ParamGuardInfo] = field(default_factory=dict)
+    # Constant keys the body uses on dict-typed params; None when a key is dynamic.
+    param_dict_keys: dict[str, frozenset[str] | None] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -80,3 +82,4 @@ class BodyAnalysisContext:
     analyze_returns: bool = True
     guard_param_names: set[str] | None = None
     type_guard_param_names: set[str] | None = None
+    dict_param_names: set[str] = field(default_factory=set)
