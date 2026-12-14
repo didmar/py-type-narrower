@@ -1,0 +1,44 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+## [0.2.0] - Unreleased
+
+### Added
+- `NT110`: narrow `Any`/`object` parameters that are exhaustively type-guarded (`isinstance` + raise, or `match` class patterns + raise).
+- `NT111`: narrow `Any`/`object` elements in container and generator returns (`list[Any]`, `dict[K, Any]`, `Iterator[Any]`, ...).
+- `NT112`: narrow functions that unconditionally raise on all paths to `NoReturn`.
+- `NT207`: narrow call-site `Any`/`object` parameters and structured model fields that only receive concrete visible types.
+- `--literal-style enum` with `--[no-]use-strenum` / `--[no-]use-intenum`: report closed `str`/`int` domains as `StrEnum`/`IntEnum`/`Enum` suggestions; `StrEnum`/`IntEnum` narrowing for `NT104` and `NT203`.
+- `--scaffold-enum`: generate (or reuse) enum classes and rewrite local `NT103` returns and private `NT104` attributes to enum members.
+- `--extract-literal-alias`: hoist reused or large `Literal[...]` narrowings into module-level `TypeAlias` definitions.
+- Matching of existing in-scope `Literal` type aliases when narrowing `str`/`int` domains.
+- `per-file-ignores` configuration and `--exit-zero` CLI flag.
+- `extend-exclude` configuration option.
+- Call-site indexing of `functools.partial` bound arguments and of subscripted generic class / classmethod calls.
+
+### Changed
+- `NT201`/`NT203` repetition scoring counts explicit calls rather than omitted defaults.
+- Tier 2 scoring recognizes numeric open-domain parameter names and suffixes.
+- `NT103` and `NT104` unwrap ternary (`IfExp`) expressions.
+
+### Fixed
+- `NT103` no longer fires for open-domain sink and numeric-scalar return usages.
+- `NT108` skips unbound `TypeVar`s.
+- `NT111` and `NT207` skip quoted forward references and broad tokens.
+- In enum literal-style, no new enum is suggested for single-constant values.
+
+## [0.1.1] - 2026-11-27
+
+### Added
+- Rules `NT106`–`NT109` and `NT206`; `StrEnum`/`IntEnum` support in `NT101`, `NT103`, `NT201`; `NT104` literal/union attributes; `NT203` for attrs, Pydantic, and `TypedDict`.
+- `--scaffold-typeddict`, `--changed` / `--diff-base`, `--exclude`, `--no-project-index`.
+- Advisory `is_fixable` status in text, JSON, and SARIF output.
+
+### Changed
+- Minimum Python version lowered to 3.11; flake8 extra relaxed to `>=6.0`.
+- Faster indexing (lightweight `ast` position lookup, fewer CST copies).
+
+## [0.1.0] - 2026-11-26
+
+- Initial release.
