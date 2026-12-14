@@ -270,13 +270,13 @@ class _InitAttrCollector(cst.CSTVisitor):
     def __init__(self) -> None:
         self.decls: dict[str, _AttrDecl] = {}
 
-    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:  # noqa: ARG002, N802
+    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:
         return False
 
-    def visit_ClassDef(self, node: cst.ClassDef) -> bool:  # noqa: ARG002, N802
+    def visit_ClassDef(self, node: cst.ClassDef) -> bool:
         return False
 
-    def visit_AnnAssign(self, node: cst.AnnAssign) -> bool:  # noqa: N802
+    def visit_AnnAssign(self, node: cst.AnnAssign) -> bool:
         attr = _self_attr_name(node.target)
         if attr is None:
             return True
@@ -357,13 +357,13 @@ class _SelfAttrWriteVisitor(cst.CSTVisitor):
         self.known_class_names = known_class_names
         self.writes = writes
 
-    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:  # noqa: ARG002, N802
+    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:
         return False
 
-    def visit_ClassDef(self, node: cst.ClassDef) -> bool:  # noqa: ARG002, N802
+    def visit_ClassDef(self, node: cst.ClassDef) -> bool:
         return False
 
-    def visit_Assign(self, node: cst.Assign) -> bool:  # noqa: N802
+    def visit_Assign(self, node: cst.Assign) -> bool:
         for target in node.targets:
             attr = _self_attr_name(target.target)
             if attr is not None and attr in self.writes:
@@ -376,7 +376,7 @@ class _SelfAttrWriteVisitor(cst.CSTVisitor):
                 )
         return True
 
-    def visit_AnnAssign(self, node: cst.AnnAssign) -> bool:  # noqa: N802
+    def visit_AnnAssign(self, node: cst.AnnAssign) -> bool:
         attr = _self_attr_name(node.target)
         if attr is not None and attr in self.writes and node.value is not None:
             _record_attr_write(
@@ -388,7 +388,7 @@ class _SelfAttrWriteVisitor(cst.CSTVisitor):
             )
         return True
 
-    def visit_AugAssign(self, node: cst.AugAssign) -> bool:  # noqa: N802
+    def visit_AugAssign(self, node: cst.AugAssign) -> bool:
         attr = _self_attr_name(node.target)
         if attr is not None and attr in self.writes:
             summary = self.writes[attr]
@@ -398,7 +398,7 @@ class _SelfAttrWriteVisitor(cst.CSTVisitor):
             summary.has_unknown_type = True
         return True
 
-    def visit_Del(self, node: cst.Del) -> bool:  # noqa: N802
+    def visit_Del(self, node: cst.Del) -> bool:
         attr = _self_attr_name(node.target)
         if attr is not None and attr in self.writes:
             self.writes[attr].deleted = True

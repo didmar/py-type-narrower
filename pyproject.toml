@@ -69,8 +69,14 @@ ignore = [
     "CPY001",
 ]
 
+[tool.ruff.lint.pep8-naming]
+# LibCST dispatches on CamelCase node names: visit_FunctionDef, leave_ClassDef, ...
+extend-ignore-names = ["visit_*", "leave_*"]
+
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401"]
+# LibCST visitor/transformer modules: visit_*/leave_* signatures are fixed by the framework
+"py_type_narrower/{body_analysis,class_analysis,indexer,rewriter}.py" = ["ARG002"]
 "scripts/*" = ["INP001"]
 "tests/*" = ["B011", "PLR2004", "S101", "D100", "D103", "ANN"]
 

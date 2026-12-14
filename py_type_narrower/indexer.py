@@ -610,7 +610,7 @@ class _DefinitionCollector(cst.CSTVisitor):
         self._class_attr_types_stack: list[dict[str, str]] = []
         self._func_depth = 0
 
-    def visit_ClassDef(self, node: cst.ClassDef) -> bool:  # noqa: N802
+    def visit_ClassDef(self, node: cst.ClassDef) -> bool:
         if _has_decorator(node, {"no_type_check"}):
             return False
         scope = tuple(c.name for c in self._class_stack)
@@ -739,12 +739,12 @@ class _DefinitionCollector(cst.CSTVisitor):
                     fields.append(field_info)
         return fields
 
-    def leave_ClassDef(self, original_node: cst.ClassDef) -> None:  # noqa: N802
+    def leave_ClassDef(self, original_node: cst.ClassDef) -> None:
         if not _has_decorator(original_node, {"no_type_check"}):
             self._class_stack.pop()
             self._class_attr_types_stack.pop()
 
-    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:  # noqa: N802
+    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:
         in_nested = self._func_depth > 0
         self._func_depth += 1
         if in_nested or _has_decorator(node, {"no_type_check"}):
@@ -854,7 +854,7 @@ class _DefinitionCollector(cst.CSTVisitor):
         self.index.functions[qualname] = info
         return True
 
-    def leave_FunctionDef(self, original_node: cst.FunctionDef) -> None:  # noqa: ARG002, N802
+    def leave_FunctionDef(self, original_node: cst.FunctionDef) -> None:
         self._func_depth -= 1
 
     def on_visit(self, node: cst.CSTNode) -> bool:
@@ -1657,16 +1657,16 @@ class _CallSiteCollector(cst.CSTVisitor):
         # Each entry is `(is_class_scope, bindings)`; class scopes do not enclose methods in Python.
         self._scope_stack: list[tuple[bool, dict[str, _LocalVarBinding]]] = [(False, {})]
 
-    def visit_ClassDef(self, node: cst.ClassDef) -> bool:  # noqa: N802
+    def visit_ClassDef(self, node: cst.ClassDef) -> bool:
         self._class_stack.append(node.name.value)
         self._scope_stack.append((True, {}))
         return True
 
-    def leave_ClassDef(self, original_node: cst.ClassDef) -> None:  # noqa: ARG002, N802
+    def leave_ClassDef(self, original_node: cst.ClassDef) -> None:
         self._scope_stack.pop()
         self._class_stack.pop()
 
-    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:  # noqa: N802
+    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:
         in_nested = self._func_depth > 0
         self._func_depth += 1
         func_qualname: str | None = None
@@ -1707,12 +1707,12 @@ class _CallSiteCollector(cst.CSTVisitor):
         self._return_typeddict_stack.append(ret_td)
         return True
 
-    def leave_FunctionDef(self, original_node: cst.FunctionDef) -> None:  # noqa: ARG002, N802
+    def leave_FunctionDef(self, original_node: cst.FunctionDef) -> None:
         self._func_depth -= 1
         self._scope_stack.pop()
         self._return_typeddict_stack.pop()
 
-    def visit_Return(self, node: cst.Return) -> bool:  # noqa: N802
+    def visit_Return(self, node: cst.Return) -> bool:
         if node.value is not None and not self.ctx.is_test_file:
             src = self._resolve_expr_source_func(node.value)
             if src is not None:
@@ -1726,7 +1726,7 @@ class _CallSiteCollector(cst.CSTVisitor):
             self._bind_typeddict_literal(self._return_typeddict_stack[-1], node.value, 0)
         return True
 
-    def visit_Assign(self, node: cst.Assign) -> bool:  # noqa: N802
+    def visit_Assign(self, node: cst.Assign) -> bool:
         if len(node.targets) == 1:
             target = node.targets[0].target
             if isinstance(target, cst.Name):
@@ -1742,7 +1742,7 @@ class _CallSiteCollector(cst.CSTVisitor):
                 self._bind_unknown_target(assign_target.target)
         return True
 
-    def visit_AnnAssign(self, node: cst.AnnAssign) -> bool:  # noqa: N802
+    def visit_AnnAssign(self, node: cst.AnnAssign) -> bool:
         if isinstance(node.target, cst.Name):
             self._record_var_value(node.target.value, node.value, annotation=node.annotation)
             if isinstance(node.value, cst.Dict):
@@ -1752,7 +1752,7 @@ class _CallSiteCollector(cst.CSTVisitor):
                     self._bind_typeddict_literal(td_cls, node.value, 0)
         return True
 
-    def visit_AugAssign(self, node: cst.AugAssign) -> bool:  # noqa: N802
+    def visit_AugAssign(self, node: cst.AugAssign) -> bool:
         if not self.ctx.is_test_file and isinstance(
             node.operator,
             (
@@ -1777,7 +1777,7 @@ class _CallSiteCollector(cst.CSTVisitor):
                 )
         return True
 
-    def visit_Comparison(self, node: cst.Comparison) -> bool:  # noqa: N802
+    def visit_Comparison(self, node: cst.Comparison) -> bool:
         if self.ctx.is_test_file:
             return True
         prev: cst.BaseExpression = node.left
@@ -1796,7 +1796,7 @@ class _CallSiteCollector(cst.CSTVisitor):
             prev = comp.comparator
         return True
 
-    def visit_BinaryOperation(self, node: cst.BinaryOperation) -> bool:  # noqa: N802
+    def visit_BinaryOperation(self, node: cst.BinaryOperation) -> bool:
         if not self.ctx.is_test_file and isinstance(
             node.operator,
             (
@@ -1813,21 +1813,21 @@ class _CallSiteCollector(cst.CSTVisitor):
             self._mark_numeric_scalar_use(node.right)
         return True
 
-    def visit_UnaryOperation(self, node: cst.UnaryOperation) -> bool:  # noqa: N802
+    def visit_UnaryOperation(self, node: cst.UnaryOperation) -> bool:
         if not self.ctx.is_test_file and isinstance(node.operator, (cst.Minus, cst.Plus)):
             self._mark_numeric_scalar_use(node.expression)
         return True
 
-    def visit_Match(self, node: cst.Match) -> bool:  # noqa: N802
+    def visit_Match(self, node: cst.Match) -> bool:
         if not self.ctx.is_test_file:
             self._mark_categorical_use(node.subject)
         return True
 
-    def visit_For(self, node: cst.For) -> bool:  # noqa: N802
+    def visit_For(self, node: cst.For) -> bool:
         self._bind_unknown_target(node.target)
         return True
 
-    def visit_WithItem(self, node: cst.WithItem) -> bool:  # noqa: N802
+    def visit_WithItem(self, node: cst.WithItem) -> bool:
         if node.asname is not None:
             self._bind_unknown_target(node.asname.name)
         return True
@@ -1841,7 +1841,7 @@ class _CallSiteCollector(cst.CSTVisitor):
                 if isinstance(elem, (cst.Element, cst.StarredElement)):
                     self._bind_unknown_target(elem.value)
 
-    def visit_Call(self, node: cst.Call) -> bool:  # noqa: N802
+    def visit_Call(self, node: cst.Call) -> bool:
         if self._handle_partial_call(node):
             return True
 

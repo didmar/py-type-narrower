@@ -85,15 +85,15 @@ class _ReturnLiteralToEnumTransformer(cst.CSTTransformer):
             (type(val), val): member for member, val in scaffold.members
         }
 
-    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:  # noqa: ARG002, N802
+    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:
         return False
 
-    def visit_ClassDef(self, node: cst.ClassDef) -> bool:  # noqa: ARG002, N802
+    def visit_ClassDef(self, node: cst.ClassDef) -> bool:
         return False
 
-    def leave_Return(  # noqa: N802
+    def leave_Return(
         self,
-        original_node: cst.Return,  # noqa: ARG002
+        original_node: cst.Return,
         updated_node: cst.Return,
     ) -> cst.Return:
         if updated_node.value is None:
@@ -117,24 +117,24 @@ class _AttrLiteralToEnumTransformer(cst.CSTTransformer):
         }
         self._func_depth = 0
 
-    def visit_ClassDef(self, node: cst.ClassDef) -> bool:  # noqa: ARG002, N802
+    def visit_ClassDef(self, node: cst.ClassDef) -> bool:
         return False
 
-    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:  # noqa: ARG002, N802
+    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:
         self._func_depth += 1
         return self._func_depth == 1
 
-    def leave_FunctionDef(  # noqa: N802
+    def leave_FunctionDef(
         self,
-        original_node: cst.FunctionDef,  # noqa: ARG002
+        original_node: cst.FunctionDef,
         updated_node: cst.FunctionDef,
     ) -> cst.FunctionDef:
         self._func_depth -= 1
         return updated_node
 
-    def leave_Assign(  # noqa: N802
+    def leave_Assign(
         self,
-        original_node: cst.Assign,  # noqa: ARG002
+        original_node: cst.Assign,
         updated_node: cst.Assign,
     ) -> cst.Assign:
         if self._func_depth != 1 or len(updated_node.targets) != 1:
@@ -146,9 +146,9 @@ class _AttrLiteralToEnumTransformer(cst.CSTTransformer):
         replaced = _replace_literal_expr_with_enum(updated_node.value, cls_name, val_map)
         return updated_node.with_changes(value=replaced)
 
-    def leave_AnnAssign(  # noqa: N802
+    def leave_AnnAssign(
         self,
-        original_node: cst.AnnAssign,  # noqa: ARG002
+        original_node: cst.AnnAssign,
         updated_node: cst.AnnAssign,
     ) -> cst.AnnAssign:
         if updated_node.value is None:
@@ -192,13 +192,13 @@ class _NarrowingTransformer(cst.CSTTransformer):
             if len(parts) >= _MIN_QUALIFIED_PARTS:
                 self._by_func[(parts[-2], parts[-1])].append(cand)
 
-    def visit_ClassDef(self, node: cst.ClassDef) -> bool:  # noqa: N802
+    def visit_ClassDef(self, node: cst.ClassDef) -> bool:
         self._class_stack.append(node.name.value)
         return True
 
-    def leave_ClassDef(  # noqa: N802
+    def leave_ClassDef(
         self,
-        original_node: cst.ClassDef,  # noqa: ARG002
+        original_node: cst.ClassDef,
         updated_node: cst.ClassDef,
     ) -> cst.ClassDef:
         cls_name = self._class_stack.pop()
@@ -208,13 +208,13 @@ class _NarrowingTransformer(cst.CSTTransformer):
             updated_node = updated_node.with_changes(body=updated_node.body.visit(rewriter))
         return updated_node
 
-    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:  # noqa: N802
+    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:
         self._func_stack.append(node.name.value)
         return True
 
-    def leave_FunctionDef(  # noqa: N802
+    def leave_FunctionDef(
         self,
-        original_node: cst.FunctionDef,  # noqa: ARG002
+        original_node: cst.FunctionDef,
         updated_node: cst.FunctionDef,
     ) -> cst.FunctionDef:
         self._func_stack.pop()
@@ -228,9 +228,9 @@ class _NarrowingTransformer(cst.CSTTransformer):
 
         return self._apply_to_function(updated_node, matched)
 
-    def leave_AnnAssign(  # noqa: N802
+    def leave_AnnAssign(
         self,
-        original_node: cst.AnnAssign,  # noqa: ARG002
+        original_node: cst.AnnAssign,
         updated_node: cst.AnnAssign,
     ) -> cst.AnnAssign:
         if not self._class_stack:

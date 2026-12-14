@@ -667,13 +667,13 @@ class _ReturnCollector(cst.CSTVisitor):
         self.all_yields_typed = True
         self.yield_types: set[str] = set()
 
-    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:  # noqa: ARG002, N802
+    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:
         return False
 
-    def visit_ClassDef(self, node: cst.ClassDef) -> bool:  # noqa: ARG002, N802
+    def visit_ClassDef(self, node: cst.ClassDef) -> bool:
         return False
 
-    def visit_Yield(self, node: cst.Yield) -> bool:  # noqa: N802
+    def visit_Yield(self, node: cst.Yield) -> bool:
         self.is_generator = True
         self.has_yields = True
         if node.value is None or isinstance(node.value, cst.From):
@@ -692,7 +692,7 @@ class _ReturnCollector(cst.CSTVisitor):
                 self.yield_types.update(inferred)
         return False
 
-    def visit_Return(self, node: cst.Return) -> bool:  # noqa: N802
+    def visit_Return(self, node: cst.Return) -> bool:
         self.has_returns = True
         if node.value is None or is_none_expr(node.value):
             self.returns_none = True
@@ -1094,13 +1094,13 @@ class _LocalTypeVisitor(cst.CSTVisitor):
         self.conflicted = conflicted
         self.known_class_names = known_class_names
 
-    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:  # noqa: ARG002, N802
+    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:
         return False
 
-    def visit_ClassDef(self, node: cst.ClassDef) -> bool:  # noqa: ARG002, N802
+    def visit_ClassDef(self, node: cst.ClassDef) -> bool:
         return False
 
-    def visit_Assign(self, node: cst.Assign) -> bool:  # noqa: N802
+    def visit_Assign(self, node: cst.Assign) -> bool:
         inferred = _infer_expr_types_in_scope(node.value, self.known, self.known_class_names)
         single = next(iter(inferred)) if inferred is not None and len(inferred) == 1 else None
         for assign_target in node.targets:
@@ -1108,7 +1108,7 @@ class _LocalTypeVisitor(cst.CSTVisitor):
                 self._record(assign_target.target.value, single)
         return True
 
-    def visit_AnnAssign(self, node: cst.AnnAssign) -> bool:  # noqa: N802
+    def visit_AnnAssign(self, node: cst.AnnAssign) -> bool:
         if isinstance(node.target, cst.Name):
             self._record(node.target.value, expr_to_code(node.annotation.annotation))
         return True
@@ -1274,13 +1274,13 @@ class _LocalAssignmentVisitor(cst.CSTVisitor):
         self.assigned_non_none = assigned_non_none
         self.possibly_none = possibly_none
 
-    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:  # noqa: ARG002, N802
+    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:
         return False
 
-    def visit_ClassDef(self, node: cst.ClassDef) -> bool:  # noqa: ARG002, N802
+    def visit_ClassDef(self, node: cst.ClassDef) -> bool:
         return False
 
-    def visit_Assign(self, node: cst.Assign) -> bool:  # noqa: N802
+    def visit_Assign(self, node: cst.Assign) -> bool:
         for assign_target in node.targets:
             if isinstance(assign_target.target, cst.Name):
                 name = assign_target.target.value
@@ -1292,7 +1292,7 @@ class _LocalAssignmentVisitor(cst.CSTVisitor):
                     self.possibly_none.add(name)
         return True
 
-    def visit_AnnAssign(self, node: cst.AnnAssign) -> bool:  # noqa: N802
+    def visit_AnnAssign(self, node: cst.AnnAssign) -> bool:
         if not isinstance(node.target, cst.Name):
             return True
         name = node.target.value
@@ -1377,39 +1377,39 @@ class _ReassignedNameCollector(cst.CSTVisitor):
     def __init__(self) -> None:
         self.reassigned: set[str] = set()
 
-    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:  # noqa: ARG002, N802
+    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:
         return False
 
-    def visit_ClassDef(self, node: cst.ClassDef) -> bool:  # noqa: ARG002, N802
+    def visit_ClassDef(self, node: cst.ClassDef) -> bool:
         return False
 
-    def visit_Lambda(self, node: cst.Lambda) -> bool:  # noqa: ARG002, N802
+    def visit_Lambda(self, node: cst.Lambda) -> bool:
         return False
 
-    def visit_Assign(self, node: cst.Assign) -> bool:  # noqa: N802
+    def visit_Assign(self, node: cst.Assign) -> bool:
         for assign_target in node.targets:
             self._collect_target_names(assign_target.target)
         return True
 
-    def visit_AugAssign(self, node: cst.AugAssign) -> bool:  # noqa: N802
+    def visit_AugAssign(self, node: cst.AugAssign) -> bool:
         self._collect_target_names(node.target)
         return True
 
-    def visit_AnnAssign(self, node: cst.AnnAssign) -> bool:  # noqa: N802
+    def visit_AnnAssign(self, node: cst.AnnAssign) -> bool:
         if node.value is not None:
             self._collect_target_names(node.target)
         return True
 
-    def visit_For(self, node: cst.For) -> bool:  # noqa: N802
+    def visit_For(self, node: cst.For) -> bool:
         self._collect_target_names(node.target)
         return True
 
-    def visit_WithItem(self, node: cst.WithItem) -> bool:  # noqa: N802
+    def visit_WithItem(self, node: cst.WithItem) -> bool:
         if node.asname is not None:
             self._collect_target_names(node.asname.name)
         return True
 
-    def visit_NamedExpr(self, node: cst.NamedExpr) -> bool:  # noqa: N802
+    def visit_NamedExpr(self, node: cst.NamedExpr) -> bool:
         self._collect_target_names(node.target)
         return True
 
@@ -1437,13 +1437,13 @@ class _ReturnPresenceVisitor(cst.CSTVisitor):
     def __init__(self) -> None:
         self.has_return = False
 
-    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:  # noqa: ARG002, N802
+    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:
         return False
 
-    def visit_ClassDef(self, node: cst.ClassDef) -> bool:  # noqa: ARG002, N802
+    def visit_ClassDef(self, node: cst.ClassDef) -> bool:
         return False
 
-    def visit_Return(self, node: cst.Return) -> bool:  # noqa: ARG002, N802
+    def visit_Return(self, node: cst.Return) -> bool:
         self.has_return = True
         return False
 
@@ -1461,52 +1461,52 @@ class _ConstDictSubscriptVisitor(cst.CSTVisitor):
         self.module_const_dicts = module_const_dicts
         self.guards = guards
 
-    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:  # noqa: ARG002, N802
+    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:
         return False
 
-    def visit_ClassDef(self, node: cst.ClassDef) -> bool:  # noqa: ARG002, N802
+    def visit_ClassDef(self, node: cst.ClassDef) -> bool:
         return False
 
-    def visit_If(self, node: cst.If) -> bool:  # noqa: ARG002, N802
+    def visit_If(self, node: cst.If) -> bool:
         return False
 
-    def visit_Try(self, node: cst.Try) -> bool:  # noqa: ARG002, N802
+    def visit_Try(self, node: cst.Try) -> bool:
         return False
 
-    def visit_TryStar(self, node: cst.TryStar) -> bool:  # noqa: ARG002, N802
+    def visit_TryStar(self, node: cst.TryStar) -> bool:
         return False
 
-    def visit_For(self, node: cst.For) -> bool:  # noqa: ARG002, N802
+    def visit_For(self, node: cst.For) -> bool:
         return False
 
-    def visit_While(self, node: cst.While) -> bool:  # noqa: ARG002, N802
+    def visit_While(self, node: cst.While) -> bool:
         return False
 
-    def visit_Match(self, node: cst.Match) -> bool:  # noqa: ARG002, N802
+    def visit_Match(self, node: cst.Match) -> bool:
         return False
 
-    def visit_IfExp(self, node: cst.IfExp) -> bool:  # noqa: ARG002, N802
+    def visit_IfExp(self, node: cst.IfExp) -> bool:
         return False
 
-    def visit_BooleanOperation(self, node: cst.BooleanOperation) -> bool:  # noqa: ARG002, N802
+    def visit_BooleanOperation(self, node: cst.BooleanOperation) -> bool:
         return False
 
-    def visit_Lambda(self, node: cst.Lambda) -> bool:  # noqa: ARG002, N802
+    def visit_Lambda(self, node: cst.Lambda) -> bool:
         return False
 
-    def visit_ListComp(self, node: cst.ListComp) -> bool:  # noqa: ARG002, N802
+    def visit_ListComp(self, node: cst.ListComp) -> bool:
         return False
 
-    def visit_SetComp(self, node: cst.SetComp) -> bool:  # noqa: ARG002, N802
+    def visit_SetComp(self, node: cst.SetComp) -> bool:
         return False
 
-    def visit_DictComp(self, node: cst.DictComp) -> bool:  # noqa: ARG002, N802
+    def visit_DictComp(self, node: cst.DictComp) -> bool:
         return False
 
-    def visit_GeneratorExp(self, node: cst.GeneratorExp) -> bool:  # noqa: ARG002, N802
+    def visit_GeneratorExp(self, node: cst.GeneratorExp) -> bool:
         return False
 
-    def visit_Subscript(self, node: cst.Subscript) -> bool:  # noqa: N802
+    def visit_Subscript(self, node: cst.Subscript) -> bool:
         if len(node.slice) != 1 or not isinstance(node.slice[0].slice, cst.Index):
             return True
         index_expr = node.slice[0].slice.value
@@ -1588,13 +1588,13 @@ class _SoftComparisonVisitor(cst.CSTVisitor):
         self.param_names = param_names
         self.guards = guards
 
-    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:  # noqa: ARG002, N802
+    def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:
         return False
 
-    def visit_ClassDef(self, node: cst.ClassDef) -> bool:  # noqa: ARG002, N802
+    def visit_ClassDef(self, node: cst.ClassDef) -> bool:
         return False
 
-    def visit_Comparison(self, node: cst.Comparison) -> bool:  # noqa: N802
+    def visit_Comparison(self, node: cst.Comparison) -> bool:
         pos = _extract_positive_param_literals(node, self.param_names)
         if pos is not None:
             self.guards[pos[0]].soft_literals.update(pos[1])
@@ -1603,7 +1603,7 @@ class _SoftComparisonVisitor(cst.CSTVisitor):
             self.guards[neg[0]].soft_literals.update(neg[1])
         return True
 
-    def visit_Match(self, node: cst.Match) -> bool:  # noqa: N802
+    def visit_Match(self, node: cst.Match) -> bool:
         if isinstance(node.subject, cst.Name) and node.subject.value in self.param_names:
             for case in node.cases:
                 lits = _extract_match_pattern_literals(case.pattern)
