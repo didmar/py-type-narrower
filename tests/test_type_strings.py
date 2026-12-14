@@ -1,4 +1,4 @@
-from py_type_narrower.rules import _all_type_tokens_visible
+from py_type_narrower.rules.runner import _all_type_tokens_visible
 
 
 def test_builtin_and_visible_tokens_are_visible() -> None:
