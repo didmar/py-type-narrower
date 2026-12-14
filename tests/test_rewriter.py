@@ -1,4 +1,8 @@
+import ast
 from pathlib import Path
+
+from hypothesis import given
+from hypothesis import strategies as st
 
 from py_type_narrower.config import NarrowerConfig
 from py_type_narrower.indexer import index_files
@@ -136,3 +140,36 @@ def main() -> None:
     )
     safe_out = rewrite_module_source(source, [forced])
     assert "b: str = None" in safe_out
+
+
+@given(
+    values=st.lists(
+        st.text(alphabet="abcdefghijklmnopqrstuvwxyz0123456789_-", min_size=1, max_size=10),
+        min_size=1,
+        max_size=4,
+        unique=True,
+    )
+)
+def test_rewriter_produces_valid_idempotent_python_for_guarded_functions(
+    values: list[str],
+) -> None:
+    branches = []
+    for idx, val in enumerate(values):
+        kw = "if" if idx == 0 else "elif"
+        branches.append(f"    {kw} mode == {val!r}:\n        return len(mode)")
+    branches.append("    else:\n        raise ValueError(mode)")
+    source = "def choose(mode: str) -> int:\n" + "\n".join(branches) + "\n"
+
+    fake_path = Path("/tmp/opencode/prop_sample.py")  # noqa: S108
+    index = index_files([fake_path], project_root=fake_path.parent, overrides={fake_path: source})
+    cands = run_rules(index, NarrowerConfig(max_tier=1))
+    assert len(cands) == 1
+
+    rewritten = rewrite_module_source(source, cands)
+    ast.parse(rewritten)
+
+    # Idempotency: re-analyzing the rewritten source yields 0 candidates.
+    index2 = index_files(
+        [fake_path], project_root=fake_path.parent, overrides={fake_path: rewritten}
+    )
+    assert run_rules(index2, NarrowerConfig(max_tier=1)) == []
