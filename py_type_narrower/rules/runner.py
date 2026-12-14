@@ -5,7 +5,6 @@ from __future__ import annotations
 import fnmatch
 import keyword
 import re
-from collections import Counter
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
@@ -14,16 +13,12 @@ import libcst as cst
 
 from py_type_narrower.body_analysis import filter_literals_by_kind
 from py_type_narrower.cst_utils import (
-    DictAnnotationSpec,
     ExtractedLiteral,
     extract_any_container_return,
     extract_optional_container_return,
-    extract_required_inner,
     extract_str_key_dict_annotation,
-    extract_union_members,
     extract_variadic_tuple_element,
     format_literal_type,
-    format_literal_values,
     format_union_type,
     matches_union_member,
 )
@@ -36,7 +31,38 @@ from py_type_narrower.models import (
     RuleCode,
     TargetKind,
     Tier,
-    TypedDictScaffold,
+)
+from py_type_narrower.rules.context import RuleEvalContext
+from py_type_narrower.rules.guards import (
+    cannot_drop_field_none_default,
+    cannot_drop_param_none_default,
+    class_has_subclasses,
+    non_receiver_params,
+    skip_param_narrowing_for_hierarchy,
+    skip_return_narrowing_for_protocol,
+)
+from py_type_narrower.rules.literal_targets import (
+    build_callsite_literal_evidence,
+    collect_literal_counts,
+    find_in_scope_enums,
+    has_prose_or_overlong_literal,
+    preferred_enum_base,
+    resolve_literal_target,
+)
+from py_type_narrower.rules.type_strings import (
+    ANY_OR_OBJECT_TYPES,
+    BARE_GENERIC_CONTAINERS,
+    MAX_ANY_RETURN_UNION_MEMBERS,
+    collect_concrete_callsite_types,
+    has_unbound_typevar,
+    parse_union_members,
+    partition_union_members,
+    to_pascal_case,
+)
+from py_type_narrower.rules.typeddict import (
+    DictShape,
+    aggregate_callsite_dict_shape,
+    resolve_structured_dict_narrowing,
 )
 from py_type_narrower.scorer import (
     CallSiteScoreContext,
@@ -74,59 +100,11 @@ if TYPE_CHECKING:
         ParamInfo,
     )
 
-    Tier1FunctionRule = Callable[[FunctionInfo, "_RuleEvalContext"], list[NarrowingCandidate]]
+    Tier1FunctionRule = Callable[[FunctionInfo, "RuleEvalContext"], list[NarrowingCandidate]]
     Tier2ParamRule = Callable[
-        [FunctionInfo, ParamInfo, ParamCallStats, "_RuleEvalContext"],
+        [FunctionInfo, ParamInfo, ParamCallStats, "RuleEvalContext"],
         NarrowingCandidate | None,
     ]
-
-# Python data-model protocol methods whose signatures are fixed by the runtime/typeshed.
-# User-defined API dunders like __init__, __call__, and __getitem__ are intentionally excluded.
-DATA_MODEL_DUNDER_METHODS: frozenset[str] = frozenset(
-    {
-        "__repr__",
-        "__str__",
-        "__bytes__",
-        "__format__",
-        "__exit__",
-        "__aexit__",
-        "__bool__",
-        "__len__",
-        "__length_hint__",
-        "__hash__",
-        "__index__",
-        "__int__",
-        "__float__",
-        "__complex__",
-        "__eq__",
-        "__ne__",
-        "__lt__",
-        "__le__",
-        "__gt__",
-        "__ge__",
-        "__contains__",
-        "__dir__",
-        "__getattr__",
-        "__getattribute__",
-        "__setattr__",
-        "__delattr__",
-        "__sizeof__",
-        "__fspath__",
-    }
-)
-
-# PEP 562 module-level protocol hooks with fixed runtime signatures.
-MODULE_DUNDER_FUNCTIONS: frozenset[str] = frozenset({"__getattr__", "__dir__"})
-
-
-@dataclass(frozen=True)
-class _RuleEvalContext:
-    """Shared read-only evaluation context threaded across rule evaluators."""
-
-    index: CodebaseIndex
-    config: NarrowerConfig
-    active: set[RuleCode]
-    resolved_targets: set[Path] | None = None
 
 
 def run_rules(
@@ -141,7 +119,7 @@ def run_rules(
     while the full index still supplies cross-file call sites and class hierarchies.
     """
     resolved_targets = {p.resolve() for p in target_files} if target_files is not None else None
-    ctx = _RuleEvalContext(
+    ctx = RuleEvalContext(
         index=index,
         config=config,
         active=config.active_rules(),
@@ -218,7 +196,7 @@ def _try_attach_nt103_enum_scaffold(
     func = index.functions.get(cand.symbol)
     if func is None or func.return_primitive_kind is None:
         return
-    preferred_base = _preferred_enum_base(func.return_primitive_kind, config)
+    preferred_base = preferred_enum_base(func.return_primitive_kind, config)
     if preferred_base not in {"StrEnum", "IntEnum"}:
         return
     matching = set(
@@ -259,7 +237,7 @@ def _try_attach_nt104_enum_scaffold(
     fact = next((f for f in cls.attr_facts if f.name == cand.target_name), None)
     if fact is None or fact.kind != "literal" or fact.primitive_kind is None:
         return
-    preferred_base = _preferred_enum_base(fact.primitive_kind, config)
+    preferred_base = preferred_enum_base(fact.primitive_kind, config)
     if preferred_base not in {"StrEnum", "IntEnum"}:
         return
     matching = set(filter_literals_by_kind(set(fact.observed_literals), fact.primitive_kind))
@@ -298,7 +276,7 @@ def _build_enum_scaffold(
     """Build an EnumScaffold reusing an existing StrEnum/IntEnum or creating a new one."""
     if len(req.matching) < _MIN_EXTRACTED_ALIAS_REUSE:
         return None
-    in_scope = _in_scope_enums(req.module_name, index)
+    in_scope = find_in_scope_enums(req.module_name, index)
     existing_matches = [
         (name, cls)
         for name, cls in sorted(in_scope.items())
@@ -328,7 +306,7 @@ def _build_enum_scaffold(
     taken = taken_by_module.setdefault(
         req.module_name, _collect_module_taken_names(req.module_name, index)
     )
-    base_pascal = _to_pascal_case(req.base_label) or "Value"
+    base_pascal = to_pascal_case(req.base_label) or "Value"
     class_name = base_pascal if base_pascal not in taken else f"{base_pascal}Enum"
     if class_name in taken:
         idx = 2
@@ -467,10 +445,10 @@ def _make_literal_alias_name(group: list[NarrowingCandidate], taken: set[str]) -
     """Choose a clean, collision-free PascalCase TypeAlias name for a literal group."""
     target_names = {c.target_name for c in group if c.target_name}
     if len(target_names) == 1:
-        base = _to_pascal_case(next(iter(target_names)))
+        base = to_pascal_case(next(iter(target_names)))
     else:
         first_sym = group[0].symbol.rsplit(".", maxsplit=1)[-1]
-        base = _to_pascal_case(first_sym)
+        base = to_pascal_case(first_sym)
     if not base:
         base = "Literal"
     candidates = [f"{base}Literal" if base in taken else base, f"{base}Literal", f"{base}Type"]
@@ -492,7 +470,7 @@ def _top_level_symbol_for_candidate(cand: NarrowingCandidate, module_name: str) 
 
 def _evaluate_function_rules(
     func: FunctionInfo,
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
     out: list[NarrowingCandidate],
 ) -> None:
     """Run Tier 1 and Tier 2 rules on a single FunctionInfo."""
@@ -504,7 +482,7 @@ def _evaluate_function_rules(
 
 def _evaluate_class_rules(
     cls: ClassInfo,
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
     out: list[NarrowingCandidate],
 ) -> None:
     """Run Tier 1 (NT104) and Tier 2 (NT203) rules on a single ClassInfo."""
@@ -518,7 +496,7 @@ def _evaluate_class_rules(
 
 def _run_tier1_function_rules(
     func: FunctionInfo,
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
     out: list[NarrowingCandidate],
 ) -> None:
     """Evaluate local high-confidence function rules in priority order."""
@@ -548,18 +526,18 @@ def _run_tier1_function_rules(
 
 def _run_tier2_function_rules(
     func: FunctionInfo,
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
     out: list[NarrowingCandidate],
 ) -> None:
     """Evaluate whole-repo call-site function rules (NT201, NT204, NT202, NT205, NT206)."""
-    if _skip_param_narrowing_for_hierarchy(func):
+    if skip_param_narrowing_for_hierarchy(func):
         return
     tier1_params = {
         c.target_name
         for c in out
         if c.symbol == func.qualname and c.code in {RuleCode.NT101, RuleCode.NT110}
     }
-    for param in _non_receiver_params(func):
+    for param in non_receiver_params(func):
         if param.name in tier1_params:
             continue
         guarded = _extract_nt101_matching_literals(func, param, ctx.index)
@@ -577,7 +555,7 @@ def _evaluate_param_tier2(
     func: FunctionInfo,
     param: ParamInfo,
     stats: ParamCallStats,
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
 ) -> NarrowingCandidate | None:
     """Evaluate Tier 2 parameter rules in priority order (NT201, NT204, NT202, NT205, NT206)."""
     rules: tuple[tuple[RuleCode, Tier2ParamRule], ...] = (
@@ -602,14 +580,14 @@ _MAX_NT110_UNION_MEMBERS = 6
 
 def _rule_nt101_guarded_params(
     func: FunctionInfo,
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
 ) -> list[NarrowingCandidate]:
     """NT101: Parameter typed str/int is exhaustively guarded to specific literals in body."""
-    if _skip_param_narrowing_for_hierarchy(func):
+    if skip_param_narrowing_for_hierarchy(func):
         return []
 
     results: list[NarrowingCandidate] = []
-    for param in _non_receiver_params(func):
+    for param in non_receiver_params(func):
         if param.primitive_kind is None:
             continue
         extracted = _extract_nt101_matching_literals(func, param, ctx.index)
@@ -621,7 +599,7 @@ def _rule_nt101_guarded_params(
         if _has_incompatible_nt101_caller(func, param, matching, ctx):
             continue
 
-        resolution = _resolve_literal_target(
+        resolution = resolve_literal_target(
             matching=matching,
             primitive_kind=param.primitive_kind,
             module_name=func.module_name,
@@ -664,7 +642,7 @@ def _has_incompatible_nt101_caller(
     func: FunctionInfo,
     param: ParamInfo,
     matching: set[ExtractedLiteral],
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
     visiting: frozenset[tuple[str, str]] = frozenset(),
 ) -> bool:
     """Return True if any indexed caller passes a non-literal or out-of-set argument to `param`.
@@ -691,7 +669,7 @@ def _is_compatible_nt101_observation(
     obs: ObservedArg,
     current_key: tuple[str, str],
     matching: set[ExtractedLiteral],
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
     visiting: frozenset[tuple[str, str]],
 ) -> bool:
     """Return True if a single call-site observation is compatible with NT101 `matching`."""
@@ -707,7 +685,7 @@ def _is_compatible_nt101_observation(
 def _is_compatible_forwarded_nt101_param(
     caller_key: tuple[str, str],
     matching: set[ExtractedLiteral],
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
     visiting: frozenset[tuple[str, str]],
 ) -> bool:
     """Return True if `caller_key` is itself NT101-narrowable to a subset of `matching`."""
@@ -730,7 +708,7 @@ def _is_compatible_forwarded_nt101_param(
 
 def _resolve_narrowable_nt101_caller_param(
     caller_key: tuple[str, str],
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
 ) -> tuple[FunctionInfo, ParamInfo] | None:
     """Return `(caller_fn, caller_param)` if `caller_key` is eligible for NT101 narrowing."""
     if RuleCode.NT101 not in ctx.active:
@@ -739,7 +717,7 @@ def _resolve_narrowable_nt101_caller_param(
     caller_fn = ctx.index.functions.get(caller_qual)
     if (
         caller_fn is None
-        or _skip_param_narrowing_for_hierarchy(caller_fn)
+        or skip_param_narrowing_for_hierarchy(caller_fn)
         or (
             ctx.resolved_targets is not None
             and caller_fn.file.resolve() not in ctx.resolved_targets
@@ -749,7 +727,7 @@ def _resolve_narrowable_nt101_caller_param(
     ):
         return None
     caller_param = next(
-        (p for p in _non_receiver_params(caller_fn) if p.name == caller_param_name),
+        (p for p in non_receiver_params(caller_fn) if p.name == caller_param_name),
         None,
     )
     if caller_param is None:
@@ -795,7 +773,7 @@ def _collect_guarded_literals_for_param(
     if matching:
         return (matching, reasons)
 
-    in_scope_enums = _in_scope_enums(func.module_name, index)
+    in_scope_enums = find_in_scope_enums(func.module_name, index)
     for callee in sorted(guard.coerced_enum_names):
         enum_cls = in_scope_enums.get(callee)
         if (
@@ -810,13 +788,13 @@ def _collect_guarded_literals_for_param(
 
 def _rule_nt102_unused_optional_return(
     func: FunctionInfo,
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
 ) -> list[NarrowingCandidate]:
     """NT102: Return type `T | None` never returns `None` along any path."""
     if (
         func.return_optional_inner is None
         or func.return_annotation_str is None
-        or _skip_return_narrowing_for_protocol(func, ctx.config)
+        or skip_return_narrowing_for_protocol(func, ctx.config)
     ):
         return []
     ret = func.body_facts.returns
@@ -858,7 +836,7 @@ def _rule_nt102_unused_optional_return(
 
 def _rule_nt103_literal_return(
     func: FunctionInfo,
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
 ) -> list[NarrowingCandidate]:
     """NT103: Return type `str`/`int` only returns constant literals or members of an Enum."""
     ret = func.body_facts.returns
@@ -866,7 +844,7 @@ def _rule_nt103_literal_return(
         func.return_primitive_kind is None
         or func.return_annotation_str is None
         or func.is_override
-        or _skip_return_narrowing_for_protocol(func, ctx.config)
+        or skip_return_narrowing_for_protocol(func, ctx.config)
         or ret.is_stub
         or ret.is_generator
         or not ret.has_returns
@@ -886,13 +864,13 @@ def _rule_nt103_literal_return(
         len(matching) != len(ret.returned_literals)
         or not matching
         or len(matching) > ctx.config.max_literals
-        or _has_prose_or_overlong_literal(matching)
+        or has_prose_or_overlong_literal(matching)
         or (len(matching) == 1 and func.in_external_subclass and not func.is_private)
         or _suppress_nt103_by_caller_usage(func, ctx)
     ):
         return []
 
-    resolution = _resolve_literal_target(
+    resolution = resolve_literal_target(
         matching=matching,
         primitive_kind=func.return_primitive_kind,
         module_name=func.module_name,
@@ -938,7 +916,7 @@ def _rule_nt103_literal_return(
 
 def _suppress_nt103_by_caller_usage(
     func: FunctionInfo,
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
 ) -> bool:
     """Suppress NT103 when callers use an int return as a numeric scalar or only feed open sinks."""
     if func.return_primitive_kind is None:
@@ -962,7 +940,7 @@ def _suppress_nt103_by_caller_usage(
 def _is_sink_open_domain(
     sink: tuple[TypingLiteral["param", "field"], str, str],
     primitive_kind: TypingLiteral["str", "int"],
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
 ) -> bool:
     """Return True if an indexed param/field sink receives dynamic values or > max_literals."""
     sink_stats = _lookup_matching_sink_stats(sink, primitive_kind, ctx.index)
@@ -1028,7 +1006,7 @@ def _resolve_sink_observation_literals(
 
 def _try_enum_member_return_candidate(
     func: FunctionInfo,
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
 ) -> NarrowingCandidate | None:
     """Narrow `-> str` / `-> int` to an in-scope StrEnum/IntEnum when all returns are its members."""
     ret = func.body_facts.returns
@@ -1042,7 +1020,7 @@ def _try_enum_member_return_candidate(
     if len(cls_names) != 1:
         return None
     enum_name = next(iter(cls_names))
-    enum_cls = _in_scope_enums(func.module_name, ctx.index).get(enum_name)
+    enum_cls = find_in_scope_enums(func.module_name, ctx.index).get(enum_name)
     if enum_cls is None or enum_cls.enum_kind != func.return_primitive_kind:
         return None
     if not all(member in enum_cls.enum_members for _cls, member in ret.returned_enum_attrs):
@@ -1083,10 +1061,10 @@ def _try_enum_member_return_candidate(
 
 def _rule_nt104_always_initialized_attrs(
     cls: ClassInfo,
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
 ) -> list[NarrowingCandidate]:
     """NT104: Class attributes narrowable via class-local Optional, Literal, Enum, or Union analysis."""
-    has_subclasses = _class_has_subclasses(cls, ctx.index)
+    has_subclasses = class_has_subclasses(cls, ctx.index)
     results: list[NarrowingCandidate] = []
     for fact in cls.attr_facts:
         cand = _evaluate_single_attr_fact(cls, fact, ctx, has_subclasses=has_subclasses)
@@ -1098,7 +1076,7 @@ def _rule_nt104_always_initialized_attrs(
 def _evaluate_single_attr_fact(
     cls: ClassInfo,
     fact: ClassAttrFact,
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
     *,
     has_subclasses: bool,
 ) -> NarrowingCandidate | None:
@@ -1148,7 +1126,7 @@ def _evaluate_single_attr_fact(
 def _nt104_enum_attr_candidate(
     cls: ClassInfo,
     fact: ClassAttrFact,
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
 ) -> NarrowingCandidate | None:
     """Build an NT104 candidate when a str/int class attribute is only assigned StrEnum/IntEnum members."""
     if fact.primitive_kind is None or not fact.observed_enum_attrs:
@@ -1157,7 +1135,7 @@ def _nt104_enum_attr_candidate(
     if len(cls_names) != 1:
         return None
     enum_name = next(iter(cls_names))
-    enum_cls = _in_scope_enums(cls.module_name, ctx.index).get(enum_name)
+    enum_cls = find_in_scope_enums(cls.module_name, ctx.index).get(enum_name)
     if enum_cls is None or enum_cls.enum_kind != fact.primitive_kind:
         return None
     if not all(member in enum_cls.enum_members for _cls, member in fact.observed_enum_attrs):
@@ -1195,7 +1173,7 @@ def _nt104_enum_attr_candidate(
 def _nt104_literal_attr_candidate(
     cls: ClassInfo,
     fact: ClassAttrFact,
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
 ) -> NarrowingCandidate | None:
     """Build an NT104 candidate for a class attribute only assigned constant str/int literals."""
     if fact.primitive_kind is None:
@@ -1206,7 +1184,7 @@ def _nt104_literal_attr_candidate(
         len(matching) != len(fact.observed_literals)
         or not matching
         or len(matching) > config.max_literals
-        or _has_prose_or_overlong_literal(matching)
+        or has_prose_or_overlong_literal(matching)
     ):
         return None
     # Avoid narrowing a single-constant `int` attribute (often a sentinel like `-1`/`0` mutated by
@@ -1217,7 +1195,7 @@ def _nt104_literal_attr_candidate(
     ):
         return None
 
-    resolution = _resolve_literal_target(
+    resolution = resolve_literal_target(
         matching=matching,
         primitive_kind=fact.primitive_kind,
         module_name=cls.module_name,
@@ -1263,7 +1241,7 @@ def _nt104_union_attr_candidate(
     fact: ClassAttrFact,
 ) -> NarrowingCandidate | None:
     """Build an NT104 candidate for a union class attribute with unused non-None branch(es)."""
-    used, unused = _partition_union_members(fact.union_members, set(fact.observed_types))
+    used, unused = partition_union_members(fact.union_members, set(fact.observed_types))
     if not used or not unused or unused == ["None"] or used == ["None"]:
         return None
     suggested = format_union_type(used)
@@ -1302,7 +1280,7 @@ def _nt104_union_attr_candidate(
 
 def _rule_nt105_unused_union_return(
     func: FunctionInfo,
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
 ) -> list[NarrowingCandidate]:
     """NT105: Return union `A | B | C` has unused non-None branch(es)."""
     members = func.return_union_members
@@ -1310,7 +1288,7 @@ def _rule_nt105_unused_union_return(
     if (
         members is None
         or func.return_annotation_str is None
-        or _skip_return_narrowing_for_protocol(func, ctx.config)
+        or skip_return_narrowing_for_protocol(func, ctx.config)
         or ret.is_stub
         or ret.is_generator
         or not ret.has_returns
@@ -1322,7 +1300,7 @@ def _rule_nt105_unused_union_return(
     if ret.can_fallthrough:
         observed.add("None")
 
-    used, unused = _partition_union_members(members, observed)
+    used, unused = partition_union_members(members, observed)
     if not used or not unused or unused == ["None"] or used == ["None"]:
         return []
 
@@ -1359,15 +1337,14 @@ def _rule_nt105_unused_union_return(
 
 
 _MAX_FIXED_TUPLE_LEN = 6
-_ANY_OR_OBJECT_TYPES: frozenset[str] = frozenset({"Any", "typing.Any", "object", "builtins.object"})
 
 
 def _rule_nt106_fixed_tuple_return(
     func: FunctionInfo,
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
 ) -> list[NarrowingCandidate]:
     """NT106: Variadic `tuple[T, ...]` return always yields a fixed-length tuple literal."""
-    if func.return_annotation_str is None or _skip_return_narrowing_for_protocol(func, ctx.config):
+    if func.return_annotation_str is None or skip_return_narrowing_for_protocol(func, ctx.config):
         return []
     parsed = extract_variadic_tuple_element(func.return_annotation_str)
     if parsed is None:
@@ -1430,14 +1407,14 @@ def _resolve_fixed_tuple_slot_types(
     slot_unknown: list[bool],
 ) -> list[str]:
     """Compute per-slot types for a fixed-length tuple narrowed from `tuple[elem_type_str, ...]`."""
-    union_members = _parse_union_members(elem_type_str)
-    is_broad = elem_type_str.strip() in _ANY_OR_OBJECT_TYPES
+    union_members = parse_union_members(elem_type_str)
+    is_broad = elem_type_str.strip() in ANY_OR_OBJECT_TYPES
     resolved: list[str] = []
     for idx in range(tuple_len):
         obs = slot_types[idx]
         unknown = slot_unknown[idx]
         if union_members is not None and not unknown and obs:
-            used, _unused = _partition_union_members(union_members, obs)
+            used, _unused = partition_union_members(union_members, obs)
             resolved.append(format_union_type(used) if used else elem_type_str)
         elif is_broad and not unknown and obs:
             resolved.append(format_union_type(sorted(obs)))
@@ -1448,13 +1425,13 @@ def _resolve_fixed_tuple_slot_types(
 
 def _rule_nt107_container_non_none_return(
     func: FunctionInfo,
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
 ) -> list[NarrowingCandidate]:
     """NT107: Container/generator return `list[T | None]` / `Iterator[T | None]` never yields None."""
     if func.return_annotation_str is None:
         return []
     spec = extract_optional_container_return(func.return_annotation_str)
-    if spec is None or _skip_return_narrowing_for_protocol(
+    if spec is None or skip_return_narrowing_for_protocol(
         func, ctx.config, invariant=spec.is_mutable
     ):
         return []
@@ -1518,20 +1495,17 @@ def _match_container_non_none_detail(kind: str, ret: ReturnSummary) -> str | Non
     return None
 
 
-_BARE_GENERIC_CONTAINERS: frozenset[str] = frozenset({"list", "dict", "set", "frozenset", "tuple"})
-
-
 def _rule_nt110_guarded_any_params(
     func: FunctionInfo,
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
 ) -> list[NarrowingCandidate]:
     """NT110: Parameter typed `Any`/`object` is exhaustively guarded by `isinstance` or `match`."""
-    if _skip_param_narrowing_for_hierarchy(func):
+    if skip_param_narrowing_for_hierarchy(func):
         return []
 
     results: list[NarrowingCandidate] = []
-    for param in _non_receiver_params(func):
-        if param.annotation_str not in _ANY_OR_OBJECT_TYPES:
+    for param in non_receiver_params(func):
+        if param.annotation_str not in ANY_OR_OBJECT_TYPES:
             continue
         guard = func.body_facts.param_guards.get(param.name)
         if guard is None or not guard.strict_types:
@@ -1545,9 +1519,7 @@ def _rule_nt110_guarded_any_params(
             not guarded_types
             or guarded_types == {"None"}
             or len(guarded_types) > _MAX_NT110_UNION_MEMBERS
-            or any(
-                t in _ANY_OR_OBJECT_TYPES or t in _BARE_GENERIC_CONTAINERS for t in guarded_types
-            )
+            or any(t in ANY_OR_OBJECT_TYPES or t in BARE_GENERIC_CONTAINERS for t in guarded_types)
             or _has_incompatible_nt110_caller(func, param, guarded_types, ctx)
         ):
             continue
@@ -1588,7 +1560,7 @@ def _has_incompatible_nt110_caller(
     func: FunctionInfo,
     param: ParamInfo,
     guarded_types: set[str],
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
 ) -> bool:
     """Return True if any indexed caller passes a dynamic/out-of-set argument to `param`."""
     stats = ctx.index.call_stats.get((func.qualname, param.name))
@@ -1604,19 +1576,16 @@ def _has_incompatible_nt110_caller(
     return False
 
 
-_MAX_ANY_RETURN_UNION_MEMBERS = 3
-
-
 def _rule_nt112_never_return(
     func: FunctionInfo,
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
 ) -> list[NarrowingCandidate]:
     """NT112: Function typed `-> None` / `Any` / `object` that unconditionally raises narrows to `NoReturn`."""
     if (
         func.name == "__init__"
         or func.return_annotation_str is None
-        or func.return_annotation_str.strip() not in (*_ANY_OR_OBJECT_TYPES, "None")
-        or _skip_return_narrowing_for_protocol(func, ctx.config)
+        or func.return_annotation_str.strip() not in (*ANY_OR_OBJECT_TYPES, "None")
+        or skip_return_narrowing_for_protocol(func, ctx.config)
     ):
         return []
     ret = func.body_facts.returns
@@ -1657,13 +1626,13 @@ def _rule_nt112_never_return(
 
 def _rule_nt111_container_any_return(
     func: FunctionInfo,
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
 ) -> list[NarrowingCandidate]:
     """NT111: Container/generator return with `Any`/`object` element narrows to concrete type(s)."""
     if func.return_annotation_str is None:
         return []
     spec = extract_any_container_return(func.return_annotation_str)
-    if spec is None or _skip_return_narrowing_for_protocol(
+    if spec is None or skip_return_narrowing_for_protocol(
         func, ctx.config, invariant=spec.is_mutable
     ):
         return []
@@ -1675,12 +1644,12 @@ def _rule_nt111_container_any_return(
     if (
         not elem_types
         or elem_types == {"None"}
-        or len(elem_types) > _MAX_ANY_RETURN_UNION_MEMBERS
+        or len(elem_types) > MAX_ANY_RETURN_UNION_MEMBERS
         or any(
-            t in _BARE_GENERIC_CONTAINERS or t in _ANY_OR_OBJECT_TYPES or t.startswith(("'", '"'))
+            t in BARE_GENERIC_CONTAINERS or t in ANY_OR_OBJECT_TYPES or t.startswith(("'", '"'))
             for t in elem_types
         )
-        or _has_unbound_typevar(elem_types, func, ctx.index)
+        or has_unbound_typevar(elem_types, func, ctx.index)
     ):
         return []
 
@@ -1735,13 +1704,13 @@ def _collect_container_any_elem_types(kind: str, ret: ReturnSummary) -> set[str]
 
 def _rule_nt108_concrete_any_return(
     func: FunctionInfo,
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
 ) -> list[NarrowingCandidate]:
     """NT108: Return type `Any` / `object` only returns concrete inferable type(s)."""
     if (
         func.return_annotation_str is None
-        or func.return_annotation_str.strip() not in _ANY_OR_OBJECT_TYPES
-        or _skip_return_narrowing_for_protocol(func, ctx.config)
+        or func.return_annotation_str.strip() not in ANY_OR_OBJECT_TYPES
+        or skip_return_narrowing_for_protocol(func, ctx.config)
     ):
         return []
     ret = func.body_facts.returns
@@ -1754,9 +1723,9 @@ def _rule_nt108_concrete_any_return(
     if (
         not observed
         or observed == {"None"}
-        or len(observed) > _MAX_ANY_RETURN_UNION_MEMBERS
-        or any(t in _BARE_GENERIC_CONTAINERS or t in _ANY_OR_OBJECT_TYPES for t in observed)
-        or _has_unbound_typevar(observed, func, ctx.index)
+        or len(observed) > MAX_ANY_RETURN_UNION_MEMBERS
+        or any(t in BARE_GENERIC_CONTAINERS or t in ANY_OR_OBJECT_TYPES for t in observed)
+        or has_unbound_typevar(observed, func, ctx.index)
     ):
         return []
 
@@ -1795,66 +1764,15 @@ def _rule_nt108_concrete_any_return(
     ]
 
 
-@dataclass(frozen=True)
-class _DictShape:
-    """Observed constant-string-key shape aggregated across dict literals."""
-
-    sample_count: int
-    key_presence: dict[str, int]
-    key_types: dict[str, set[str]]
-    key_unknown: set[str]
-
-
-@dataclass(frozen=True)
-class _DictNarrowingResolution:
-    """Resolved target type and metadata for a structured dict narrowing."""
-
-    suggested_type: str
-    is_fixable: bool
-    needs_literal_import: bool
-    matched_existing_td: bool
-    detail: str
-    scaffold: TypedDictScaffold | None = None
-
-
-_MAX_TYPEDDICT_KEYS = 12
-_BARE_CONTAINER_DEFAULTS: dict[str, str] = {
-    "list": "list[Any]",
-    "dict": "dict[str, Any]",
-    "set": "set[Any]",
-    "frozenset": "frozenset[Any]",
-    "tuple": "tuple[Any, ...]",
-}
-_BUILTIN_TYPE_NAMES: frozenset[str] = frozenset(
-    {
-        "str",
-        "int",
-        "float",
-        "bool",
-        "bytes",
-        "complex",
-        "None",
-        "Any",
-        "object",
-        "list",
-        "dict",
-        "set",
-        "frozenset",
-        "tuple",
-    }
-)
-_IDENT_TOKEN_RE = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*\b")
-
-
 def _rule_nt109_structured_dict_return(
     func: FunctionInfo,
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
 ) -> list[NarrowingCandidate]:
     """NT109: Structured dict return narrows to an existing TypedDict, dict[Literal, V], or TypedDict schema."""
     if func.return_annotation_str is None:
         return []
     dict_spec = extract_str_key_dict_annotation(func.return_annotation_str)
-    if dict_spec is None or _skip_return_narrowing_for_protocol(
+    if dict_spec is None or skip_return_narrowing_for_protocol(
         func, ctx.config, invariant=dict_spec.is_mutable
     ):
         return []
@@ -1870,13 +1788,13 @@ def _rule_nt109_structured_dict_return(
     ):
         return []
 
-    shape = _DictShape(
+    shape = DictShape(
         sample_count=ret.dict_return_count,
         key_presence=ret.dict_key_presence,
         key_types=ret.dict_key_types,
         key_unknown=ret.dict_key_unknown,
     )
-    resolution = _resolve_structured_dict_narrowing(
+    resolution = resolve_structured_dict_narrowing(
         dict_spec=dict_spec,
         shape=shape,
         func=func,
@@ -1926,7 +1844,7 @@ def _rule_nt206_callsite_structured_dict(
     func: FunctionInfo,
     param: ParamInfo,
     stats: ParamCallStats,
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
 ) -> NarrowingCandidate | None:
     """NT206: Call-site structured dict parameter narrows to TypedDict or dict[Literal, V]."""
     dict_spec = extract_str_key_dict_annotation(param.annotation_str)
@@ -1935,11 +1853,11 @@ def _rule_nt206_callsite_structured_dict(
     if any(obs.dict_literal_keys is None for obs in stats.observations):
         return None
 
-    shape = _aggregate_callsite_dict_shape(stats)
+    shape = aggregate_callsite_dict_shape(stats)
     if shape is None:
         return None
 
-    resolution = _resolve_structured_dict_narrowing(
+    resolution = resolve_structured_dict_narrowing(
         dict_spec=dict_spec,
         shape=shape,
         func=func,
@@ -1993,295 +1911,11 @@ def _rule_nt206_callsite_structured_dict(
     )
 
 
-def _aggregate_callsite_dict_shape(stats: ParamCallStats) -> _DictShape | None:
-    """Aggregate constant-string-key dict observations across call sites."""
-    key_presence: dict[str, int] = {}
-    key_types: dict[str, set[str]] = {}
-    key_unknown: set[str] = set()
-    for obs in stats.observations:
-        entries = obs.dict_literal_keys
-        if entries is None:
-            return None
-        seen: set[str] = set()
-        for key, val_type in entries:
-            seen.add(key)
-            if val_type is None:
-                key_unknown.add(key)
-            else:
-                key_types.setdefault(key, set()).add(val_type)
-        for key in seen:
-            key_presence[key] = key_presence.get(key, 0) + 1
-    if not key_presence:
-        return None
-    return _DictShape(
-        sample_count=len(stats.observations),
-        key_presence=key_presence,
-        key_types=key_types,
-        key_unknown=key_unknown,
-    )
-
-
-def _resolve_structured_dict_narrowing(
-    *,
-    dict_spec: DictAnnotationSpec,
-    shape: _DictShape,
-    func: FunctionInfo,
-    param_name: str | None,
-    ctx: _RuleEvalContext,
-) -> _DictNarrowingResolution | None:
-    """Choose best narrowing: existing in-scope TypedDict, dict[Literal, V], or TypedDict schema/scaffold."""
-    max_literals = ctx.config.max_literals
-    key_count = len(shape.key_presence)
-    if key_count == 0 or key_count > max(max_literals, _MAX_TYPEDDICT_KEYS):
-        return None
-
-    matched_td = _find_matching_typeddict(shape, func.module_name, ctx.index)
-    if matched_td is not None:
-        keys_str = ", ".join(repr(k) for k in sorted(shape.key_presence))
-        return _DictNarrowingResolution(
-            suggested_type=matched_td,
-            is_fixable=True,
-            needs_literal_import=False,
-            matched_existing_td=True,
-            detail=f"Matches existing TypedDict `{matched_td}` for keys {{{keys_str}}}",
-        )
-
-    if (
-        not dict_spec.is_broad_value
-        and dict_spec.value_type is not None
-        and key_count <= max_literals
-    ):
-        key_lits = [ExtractedLiteral(kind="str", value=k) for k in sorted(shape.key_presence)]
-        lit_str = format_literal_type(key_lits)
-        suggested = f"{dict_spec.outer}[{lit_str}, {dict_spec.value_type}]"
-        return _DictNarrowingResolution(
-            suggested_type=suggested,
-            is_fixable=True,
-            needs_literal_import=True,
-            matched_existing_td=False,
-            detail=f"All dict keys belong to {lit_str}",
-        )
-
-    if dict_spec.is_broad_value:
-        schema = _format_typeddict_suggestion(shape)
-        if ctx.config.scaffold_typeddict:
-            scaffold = _build_typeddict_scaffold(shape, func, param_name, ctx.index)
-            return _DictNarrowingResolution(
-                suggested_type=scaffold.class_name,
-                is_fixable=True,
-                needs_literal_import=False,
-                matched_existing_td=False,
-                detail=f"Scaffold TypedDict `{scaffold.class_name}` with fields: {schema}",
-                scaffold=scaffold,
-            )
-        return _DictNarrowingResolution(
-            suggested_type=schema,
-            is_fixable=False,
-            needs_literal_import=False,
-            matched_existing_td=False,
-            detail=f"Consider defining a TypedDict with fields: {schema}",
-        )
-    return None
-
-
-def _build_typeddict_scaffold(
-    shape: _DictShape,
-    func: FunctionInfo,
-    param_name: str | None,
-    index: CodebaseIndex,
-) -> TypedDictScaffold:
-    """Construct a module-level TypedDictScaffold specification from an observed _DictShape."""
-    visible_names = _module_visible_type_names(func.module_name, index)
-    fields: list[tuple[str, str, bool]] = []
-    for key in sorted(shape.key_presence):
-        val_str = _resolve_scaffold_field_type(key, shape, visible_names)
-        is_required = shape.key_presence[key] >= shape.sample_count
-        fields.append((key, val_str, is_required))
-
-    all_optional = all(not is_req for _, _, is_req in fields)
-    total = not all_optional
-    needs_not_required = total and any(not is_req for _, _, is_req in fields)
-    needs_any = any("Any" in _IDENT_TOKEN_RE.findall(val_str) for _, val_str, _ in fields)
-    use_functional = any(not key.isidentifier() or keyword.iskeyword(key) for key, _, _ in fields)
-    class_name = _make_scaffold_class_name(func, param_name, index)
-    anchor_symbol = (
-        func.class_name.split(".", maxsplit=1)[0]
-        if (func.is_method and func.class_name is not None)
-        else func.name
-    )
-    return TypedDictScaffold(
-        class_name=class_name,
-        fields=tuple(fields),
-        anchor_symbol=anchor_symbol,
-        use_functional_syntax=use_functional,
-        total=total,
-        needs_not_required_import=needs_not_required,
-        needs_any_import=needs_any,
-    )
-
-
-def _resolve_scaffold_field_type(
-    key: str,
-    shape: _DictShape,
-    visible_names: set[str],
-) -> str:
-    """Resolve a concrete, module-visible type string for a scaffolded TypedDict field."""
-    if key in shape.key_unknown or not shape.key_types.get(key):
-        return "Any"
-    normalized: set[str] = set()
-    for raw in shape.key_types[key]:
-        mapped = _BARE_CONTAINER_DEFAULTS.get(raw.strip(), raw.strip())
-        if _all_type_tokens_visible(mapped, visible_names):
-            normalized.add(mapped)
-        else:
-            return "Any"
-    ordered = sorted(t for t in normalized if t != "None")
-    if "None" in normalized:
-        ordered.append("None")
-    return format_union_type(ordered)
-
-
-def _make_scaffold_class_name(
-    func: FunctionInfo,
-    param_name: str | None,
-    index: CodebaseIndex,
-) -> str:
-    """Generate a collision-free PascalCase TypedDict class name for a function or parameter."""
-    raw_parts: list[str] = []
-    if func.class_name is not None:
-        raw_parts.extend(func.class_name.split("."))
-    raw_parts.append(func.name)
-    if param_name is not None:
-        raw_parts.append(param_name)
-
-    camel = "".join(_to_pascal_case(part) for part in raw_parts) or "Record"
-    prefix = "_" if (func.is_private or func.name.startswith("_")) else ""
-    base_name = f"{prefix}{camel}Dict"
-
-    used = _module_visible_type_names(func.module_name, index)
-    for fn in index.functions.values():
-        if fn.module_name == func.module_name and not fn.is_method:
-            used.add(fn.name)
-    if base_name not in used:
-        return base_name
-    suffix = 2
-    while f"{base_name}{suffix}" in used:
-        suffix += 1
-    return f"{base_name}{suffix}"
-
-
-def _to_pascal_case(raw: str) -> str:
-    """Convert snake_case or mixed identifiers to PascalCase while preserving internal capitals."""
-    chunks = [chunk for chunk in raw.strip("_").split("_") if chunk]
-    return "".join(chunk[0].upper() + chunk[1:] for chunk in chunks)
-
-
-def _find_matching_typeddict(
-    shape: _DictShape,
-    module_name: str,
-    index: CodebaseIndex,
-) -> str | None:
-    """Return the unique in-scope TypedDict name matching `shape`, or None if 0 or >1 match."""
-    in_scope: dict[str, ClassInfo] = {
-        cls.name: cls
-        for cls in index.classes.values()
-        if cls.module_name == module_name and cls.is_typeddict
-    }
-    for local_name, target_qual in index.module_imports.get(module_name, {}).items():
-        target_cls = index.classes.get(target_qual)
-        if target_cls is not None and target_cls.is_typeddict:
-            in_scope[local_name] = target_cls
-
-    matches = [
-        name for name, td_cls in sorted(in_scope.items()) if _typeddict_matches_shape(td_cls, shape)
-    ]
-    return matches[0] if len(matches) == 1 else None
-
-
-def _typeddict_matches_shape(td_cls: ClassInfo, shape: _DictShape) -> bool:
-    """Return True if every observed key and value type satisfies `td_cls`'s TypedDict contract."""
-    if not td_cls.fields:
-        return False
-    field_map = {f.name: f for f in td_cls.fields}
-    if not set(shape.key_presence.keys()).issubset(field_map.keys()):
-        return False
-    for f in td_cls.fields:
-        if not f.is_not_required and shape.key_presence.get(f.name, 0) != shape.sample_count:
-            return False
-    return all(_typeddict_field_accepts_shape(field_map[key], shape) for key in shape.key_presence)
-
-
-def _typeddict_field_accepts_shape(field_info: FieldInfo, shape: _DictShape) -> bool:
-    """Return True if all observed value types for `field_info.name` match the declared field type."""
-    declared = _unwrap_typeddict_field_type(field_info)
-    if declared in _ANY_OR_OBJECT_TYPES:
-        return True
-    if field_info.name in shape.key_unknown:
-        return False
-    observed = shape.key_types.get(field_info.name, set())
-    if not observed:
-        return False
-    members = _parse_union_members(declared) or (declared,)
-    union_has_bool = any(m.strip() in {"bool", "builtins.bool"} for m in members)
-    union_has_int = any(m.strip() in {"int", "builtins.int"} for m in members)
-    return all(
-        any(
-            matches_union_member(
-                obs,
-                member,
-                union_has_bool=union_has_bool,
-                union_has_int=union_has_int,
-            )
-            for member in members
-        )
-        for obs in observed
-    )
-
-
-def _parse_union_members(type_str: str) -> tuple[str, ...] | None:
-    """Parse a type string as a top-level union if possible."""
-    try:
-        expr = cst.parse_expression(type_str)
-    except cst.ParserSyntaxError:
-        return None
-    return extract_union_members(cst.Annotation(annotation=expr))
-
-
-def _unwrap_typeddict_field_type(field_info: FieldInfo) -> str:
-    """Strip NotRequired[...] / Required[...] wrapper from a TypedDict field annotation."""
-    if field_info.not_required_inner is not None:
-        return field_info.not_required_inner
-    try:
-        expr = cst.parse_expression(field_info.annotation_str)
-    except cst.ParserSyntaxError:
-        return field_info.annotation_str
-    req_inner = extract_required_inner(cst.Annotation(annotation=expr))
-    return req_inner if req_inner is not None else field_info.annotation_str
-
-
-def _format_typeddict_suggestion(shape: _DictShape) -> str:
-    """Format a compact TypedDict schema preview showing required and NotRequired fields."""
-    parts: list[str] = []
-    for key in sorted(shape.key_presence):
-        if key in shape.key_unknown or not shape.key_types.get(key):
-            val_str = "Any"
-        else:
-            obs = shape.key_types[key]
-            ordered = sorted(t for t in obs if t != "None")
-            if "None" in obs:
-                ordered.append("None")
-            val_str = format_union_type(ordered)
-        if shape.key_presence[key] < shape.sample_count:
-            val_str = f"NotRequired[{val_str}]"
-        parts.append(f"{key!r}: {val_str}")
-    return f"TypedDict({{{', '.join(parts)}}})"
-
-
 def _rule_nt201_callsite_literal(
     func: FunctionInfo,
     param: ParamInfo,
     stats: ParamCallStats,
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
 ) -> NarrowingCandidate | None:
     """NT201: Call-site `str`/`int` parameter only receives literals or members of an Enum."""
     if param.primitive_kind is None or param.annotation_str is None:
@@ -2291,7 +1925,7 @@ def _rule_nt201_callsite_literal(
     if enum_cand is not None:
         return enum_cand
 
-    collected_counts = _collect_literal_counts(
+    collected_counts = collect_literal_counts(
         stats=stats,
         expected_kind=param.primitive_kind,
         has_default=param.has_default,
@@ -2304,7 +1938,7 @@ def _rule_nt201_callsite_literal(
     if (
         not unique_lits
         or len(unique_lits) > ctx.config.max_literals
-        or _has_prose_or_overlong_literal(unique_lits)
+        or has_prose_or_overlong_literal(unique_lits)
     ):
         return None
 
@@ -2327,7 +1961,7 @@ def _rule_nt201_callsite_literal(
         )
     )
 
-    resolution = _resolve_literal_target(
+    resolution = resolve_literal_target(
         matching=unique_lits,
         primitive_kind=param.primitive_kind,
         module_name=func.module_name,
@@ -2335,7 +1969,7 @@ def _rule_nt201_callsite_literal(
     )
     is_single = len(unique_lits) == 1
     single_hint = " (single constant across all callers)" if is_single else ""
-    evidence = _build_callsite_literal_evidence(collected_counts, total_calls, notes)
+    evidence = build_callsite_literal_evidence(collected_counts, total_calls, notes)
     if resolution.evidence_item is not None:
         evidence.append(resolution.evidence_item)
 
@@ -2368,7 +2002,7 @@ def _try_callsite_enum_candidate(
     func: FunctionInfo,
     param: ParamInfo,
     stats: ParamCallStats,
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
 ) -> NarrowingCandidate | None:
     """Narrow `param: str/int` to an in-scope StrEnum/IntEnum when all callers pass its members."""
     if param.annotation_str is None or param.has_default:
@@ -2377,7 +2011,7 @@ def _try_callsite_enum_candidate(
     if len(enum_quals) != 1 or None in enum_quals:
         return None
     target_qual = next(iter(enum_quals))
-    in_scope = _in_scope_enums(func.module_name, ctx.index)
+    in_scope = find_in_scope_enums(func.module_name, ctx.index)
     visible_matches = [
         name
         for name, cls in sorted(in_scope.items())
@@ -2425,30 +2059,18 @@ def _try_callsite_enum_candidate(
     )
 
 
-@dataclass(frozen=True)
-class _LiteralTargetResolution:
-    """Resolved target type, fixability, and message suffix for a closed str/int literal set."""
-
-    suggested_type: str
-    display_values: str
-    is_fixable: bool
-    needs_literal_import: bool
-    advisory_suffix: str = ""
-    evidence_item: EvidenceItem | None = None
-
-
 def _rule_nt202_unused_optional_param(
     func: FunctionInfo,
     param: ParamInfo,
     stats: ParamCallStats,
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
 ) -> NarrowingCandidate | None:
     """NT202: Parameter typed `T | None` never receives `None` across callers."""
     if param.optional_inner is None or param.annotation_str is None:
         return None
     if param.default_is_none and stats.omitted_count > 0:
         return None
-    if _cannot_drop_param_none_default(func, param):
+    if cannot_drop_param_none_default(func, param):
         return None
     if any(obs.is_none or not obs.is_non_none for obs in stats.observations):
         return None
@@ -2499,12 +2121,12 @@ def _rule_nt202_unused_optional_param(
 
 def _rule_nt203_structured_fields(
     cls: ClassInfo,
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
 ) -> list[NarrowingCandidate]:
     """NT203: Dataclass / NamedTuple / attrs / Pydantic / TypedDict field narrowing."""
     if not cls.is_structured_model or cls.is_protocol_or_abc or not cls.fields:
         return []
-    if _class_has_subclasses(cls, ctx.index):
+    if class_has_subclasses(cls, ctx.index):
         return []
 
     checkers = []
@@ -2529,7 +2151,7 @@ def _check_field_not_required(
     cls: ClassInfo,
     fld: FieldInfo,
     stats: ParamCallStats,
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
 ) -> NarrowingCandidate | None:
     """Check if a TypedDict `NotRequired[T]` field is always supplied across instantiations."""
     config = ctx.config
@@ -2580,7 +2202,7 @@ def _check_field_literal(
     cls: ClassInfo,
     fld: FieldInfo,
     stats: ParamCallStats,
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
 ) -> NarrowingCandidate | None:
     """Check if a dataclass/NamedTuple str/int field only receives literals or Enum members."""
     if fld.primitive_kind is None:
@@ -2589,7 +2211,7 @@ def _check_field_literal(
     if enum_cand is not None:
         return enum_cand
     config = ctx.config
-    counts = _collect_literal_counts(
+    counts = collect_literal_counts(
         stats=stats,
         expected_kind=fld.primitive_kind,
         has_default=fld.has_default,
@@ -2601,7 +2223,7 @@ def _check_field_literal(
     if (
         not unique_lits
         or len(unique_lits) > config.max_literals
-        or _has_prose_or_overlong_literal(unique_lits)
+        or has_prose_or_overlong_literal(unique_lits)
     ):
         return None
 
@@ -2620,7 +2242,7 @@ def _check_field_literal(
             param_name=fld.name,
         )
     )
-    resolution = _resolve_literal_target(
+    resolution = resolve_literal_target(
         matching=unique_lits,
         primitive_kind=fld.primitive_kind,
         module_name=cls.module_name,
@@ -2628,7 +2250,7 @@ def _check_field_literal(
     )
     is_single = len(unique_lits) == 1
     single_hint = " (single constant across all instantiations)" if is_single else ""
-    evidence = _build_callsite_literal_evidence(counts, total_calls, notes)
+    evidence = build_callsite_literal_evidence(counts, total_calls, notes)
     if resolution.evidence_item is not None:
         evidence.append(resolution.evidence_item)
     return NarrowingCandidate(
@@ -2656,159 +2278,11 @@ def _check_field_literal(
     )
 
 
-def _resolve_literal_target(
-    *,
-    matching: set[ExtractedLiteral],
-    primitive_kind: TypingLiteral["str", "int"],
-    module_name: str,
-    ctx: _RuleEvalContext,
-) -> _LiteralTargetResolution:
-    """Resolve closed str/int literal values according to `literal_style`, `use_strenum`, and `use_intenum`."""
-    if ctx.config.literal_style == "literal":
-        suggested = format_literal_type(matching)
-        matched_alias = _find_matching_literal_alias(module_name, matching, ctx.index)
-        if matched_alias is not None:
-            return _LiteralTargetResolution(
-                suggested_type=matched_alias,
-                display_values=f"`{matched_alias}` ({suggested})",
-                is_fixable=True,
-                needs_literal_import=False,
-                evidence_item=EvidenceItem(
-                    kind="literal_alias",
-                    detail=f"Matches existing in-scope Literal alias `{matched_alias}`",
-                ),
-            )
-        return _LiteralTargetResolution(
-            suggested_type=suggested,
-            display_values=suggested,
-            is_fixable=True,
-            needs_literal_import=True,
-        )
-
-    values_str = format_literal_values(matching)
-    preferred_base = _preferred_enum_base(primitive_kind, ctx.config)
-    matched_enum = _find_matching_in_scope_enum(
-        module_name=module_name,
-        primitive_kind=primitive_kind,
-        matching=matching,
-        index=ctx.index,
-        preferred_base=preferred_base,
-    )
-    if matched_enum is not None:
-        return _LiteralTargetResolution(
-            suggested_type=matched_enum,
-            display_values=f"({values_str})",
-            is_fixable=False,
-            needs_literal_import=False,
-            advisory_suffix=f"; consider using existing enum `{matched_enum}`",
-            evidence_item=EvidenceItem(
-                kind="enum_style",
-                detail=f"Matches existing in-scope enum `{matched_enum}` for ({values_str})",
-            ),
-        )
-
-    if len(matching) == 1:
-        return _LiteralTargetResolution(
-            suggested_type=format_literal_type(matching),
-            display_values=values_str,
-            is_fixable=False,
-            needs_literal_import=False,
-            evidence_item=EvidenceItem(
-                kind="enum_style",
-                detail="Single constant value; not suggesting a new enum under `literal-style = enum`",
-            ),
-        )
-
-    article = "an" if preferred_base[0] in {"A", "E", "I", "O", "U"} else "a"
-    return _LiteralTargetResolution(
-        suggested_type=f"{preferred_base}({values_str})",
-        display_values=f"({values_str})",
-        is_fixable=False,
-        needs_literal_import=False,
-        advisory_suffix=f"; consider defining {article} `{preferred_base}`",
-        evidence_item=EvidenceItem(
-            kind="enum_style",
-            detail=f"`literal-style = enum` prefers `{preferred_base}` over `Literal[...]`",
-        ),
-    )
-
-
-def _find_matching_literal_alias(
-    module_name: str,
-    matching: set[ExtractedLiteral],
-    index: CodebaseIndex,
-) -> str | None:
-    """Return a unique in-scope `Literal[...]` alias name whose value set equals `matching`."""
-    aliases = index.module_literal_aliases.get(module_name, {})
-    target = frozenset(matching)
-    matches = [name for name, vals in sorted(aliases.items()) if vals == target]
-    return matches[0] if len(matches) == 1 else None
-
-
-def _preferred_enum_base(
-    primitive_kind: TypingLiteral["str", "int"],
-    config: NarrowerConfig,
-) -> TypingLiteral["Enum", "IntEnum", "StrEnum"]:
-    """Return the preferred enum base class name ('StrEnum', 'IntEnum', or 'Enum')."""
-    if primitive_kind == "str":
-        return "StrEnum" if config.use_strenum else "Enum"
-    return "IntEnum" if config.use_intenum else "Enum"
-
-
-def _find_matching_in_scope_enum(
-    *,
-    module_name: str,
-    primitive_kind: TypingLiteral["str", "int"],
-    matching: set[ExtractedLiteral],
-    index: CodebaseIndex,
-    preferred_base: TypingLiteral["Enum", "IntEnum", "StrEnum"],
-) -> str | None:
-    """Return a unique in-scope enum name whose member values exactly match `matching`."""
-    in_scope = _in_scope_all_enums(module_name, index)
-    typed_matches = [
-        name
-        for name, cls in sorted(in_scope.items())
-        if cls.enum_kind == primitive_kind and cls.enum_values == matching
-    ]
-    plain_matches = [
-        name
-        for name, cls in sorted(in_scope.items())
-        if cls.plain_enum_kind == primitive_kind and cls.enum_values == matching
-    ]
-    primary, fallback = (
-        (plain_matches, typed_matches)
-        if preferred_base == "Enum"
-        else (typed_matches, plain_matches)
-    )
-    if len(primary) == 1:
-        return primary[0]
-    if not primary and len(fallback) == 1:
-        return fallback[0]
-    return None
-
-
-def _in_scope_all_enums(module_name: str, index: CodebaseIndex) -> dict[str, ClassInfo]:
-    """Return mapping of visible local name -> any str/int Enum ClassInfo for `module_name`."""
-    in_scope: dict[str, ClassInfo] = {
-        cls.name: cls
-        for cls in index.classes.values()
-        if cls.module_name == module_name
-        and (cls.enum_kind is not None or cls.plain_enum_kind is not None)
-    }
-    for local_name, target_qual in index.module_imports.get(module_name, {}).items():
-        target_cls = index.classes.get(target_qual)
-        if target_cls is not None and (
-            target_cls.enum_kind is not None or target_cls.plain_enum_kind is not None
-        ):
-            in_scope[local_name] = target_cls
-    return in_scope
-
-
 def _try_field_enum_candidate(
     cls: ClassInfo,
     fld: FieldInfo,
     stats: ParamCallStats,
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
 ) -> NarrowingCandidate | None:
     """Narrow a str/int structured field to an in-scope StrEnum/IntEnum when all writes use its members."""
     if fld.has_default:
@@ -2817,7 +2291,7 @@ def _try_field_enum_candidate(
     if len(enum_quals) != 1 or None in enum_quals:
         return None
     target_qual = next(iter(enum_quals))
-    in_scope = _in_scope_enums(cls.module_name, ctx.index)
+    in_scope = find_in_scope_enums(cls.module_name, ctx.index)
     visible_matches = [
         name
         for name, enum_cls in sorted(in_scope.items())
@@ -2865,25 +2339,11 @@ def _try_field_enum_candidate(
     )
 
 
-def _in_scope_enums(module_name: str, index: CodebaseIndex) -> dict[str, ClassInfo]:
-    """Return mapping of visible local name -> StrEnum/IntEnum ClassInfo for `module_name`."""
-    in_scope: dict[str, ClassInfo] = {
-        cls.name: cls
-        for cls in index.classes.values()
-        if cls.module_name == module_name and cls.enum_kind is not None
-    }
-    for local_name, target_qual in index.module_imports.get(module_name, {}).items():
-        target_cls = index.classes.get(target_qual)
-        if target_cls is not None and target_cls.enum_kind is not None:
-            in_scope[local_name] = target_cls
-    return in_scope
-
-
 def _check_field_optional(
     cls: ClassInfo,
     fld: FieldInfo,
     stats: ParamCallStats,
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
 ) -> NarrowingCandidate | None:
     """Check if a dataclass/NamedTuple `T | None` field never receives None."""
     config = ctx.config
@@ -2891,7 +2351,7 @@ def _check_field_optional(
         return None
     if fld.default_is_none and stats.omitted_count > 0:
         return None
-    if _cannot_drop_field_none_default(cls, fld):
+    if cannot_drop_field_none_default(cls, fld):
         return None
     if any(obs.is_none or not obs.is_non_none for obs in stats.observations):
         return None
@@ -2942,19 +2402,19 @@ def _rule_nt207_callsite_any_param(
     func: FunctionInfo,
     param: ParamInfo,
     stats: ParamCallStats,
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
 ) -> NarrowingCandidate | None:
     """NT207: Call-site `Any` / `object` parameter only receives concrete visible type(s)."""
-    if param.annotation_str is None or param.annotation_str.strip() not in _ANY_OR_OBJECT_TYPES:
+    if param.annotation_str is None or param.annotation_str.strip() not in ANY_OR_OBJECT_TYPES:
         return None
-    observed = _collect_concrete_callsite_types(
+    observed = collect_concrete_callsite_types(
         stats=stats,
         has_default=param.has_default,
         default_type=param.default_type,
         module_name=func.module_name,
         index=ctx.index,
     )
-    if observed is None or _has_unbound_typevar(observed, func, ctx.index):
+    if observed is None or has_unbound_typevar(observed, func, ctx.index):
         return None
 
     ordered = sorted(t for t in observed if t != "None")
@@ -3001,44 +2461,21 @@ def _rule_nt207_callsite_any_param(
     )
 
 
-def _has_unbound_typevar(
-    observed_types: set[str],
-    func: FunctionInfo,
-    index: CodebaseIndex,
-) -> bool:
-    """Return True if any observed type references a TypeVar not bound on `func` or its class."""
-    mod_tvs = index.module_typevars.get(func.module_name)
-    if not mod_tvs:
-        return False
-    bound: set[str] = set()
-    for p in func.parameters:
-        if p.annotation_str:
-            bound.update(_IDENT_TOKEN_RE.findall(p.annotation_str))
-    if func.class_name is not None:
-        cls_info = index.classes.get(f"{func.module_name}.{func.class_name}")
-        if cls_info is not None:
-            bound.update(cls_info.base_type_args)
-    unbound = mod_tvs - bound
-    if not unbound:
-        return False
-    return any(token in unbound for typ in observed_types for token in _IDENT_TOKEN_RE.findall(typ))
-
-
 def _check_field_any(
     cls: ClassInfo,
     fld: FieldInfo,
     stats: ParamCallStats,
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
 ) -> NarrowingCandidate | None:
     """NT207: Structured model field typed `Any` / `object` only receives concrete visible type(s)."""
-    if fld.annotation_str.strip() not in _ANY_OR_OBJECT_TYPES:
+    if fld.annotation_str.strip() not in ANY_OR_OBJECT_TYPES:
         return None
     default_type: str | None = None
     if fld.default_is_none:
         default_type = "None"
     elif fld.default_literal is not None:
         default_type = fld.default_literal.kind
-    observed = _collect_concrete_callsite_types(
+    observed = collect_concrete_callsite_types(
         stats=stats,
         has_default=fld.has_default,
         default_type=default_type,
@@ -3092,72 +2529,11 @@ def _check_field_any(
     )
 
 
-def _collect_concrete_callsite_types(
-    *,
-    stats: ParamCallStats,
-    has_default: bool,
-    default_type: str | None,
-    module_name: str,
-    index: CodebaseIndex,
-) -> set[str] | None:
-    """Collect concrete, module-visible observed types across call sites for NT207."""
-    visible = _module_visible_type_names(module_name, index)
-    observed: set[str] = set()
-    for obs in stats.observations:
-        typ = obs.observed_type
-        if (
-            typ is None
-            or typ in _ANY_OR_OBJECT_TYPES
-            or typ in _BARE_GENERIC_CONTAINERS
-            or typ.startswith(("'", '"'))
-            or _contains_broad_type_token(typ)
-            or not _all_type_tokens_visible(typ, visible)
-        ):
-            return None
-        observed.add(typ)
-    if has_default or stats.omitted_count > 0:
-        if (
-            default_type is None
-            or default_type in _ANY_OR_OBJECT_TYPES
-            or default_type in _BARE_GENERIC_CONTAINERS
-            or default_type.startswith(("'", '"'))
-            or _contains_broad_type_token(default_type)
-            or not _all_type_tokens_visible(default_type, visible)
-        ):
-            return None
-        observed.add(default_type)
-    if not observed or observed == {"None"} or len(observed) > _MAX_ANY_RETURN_UNION_MEMBERS:
-        return None
-    return observed
-
-
-def _contains_broad_type_token(type_str: str) -> bool:
-    """Return True if `type_str` contains `Any` or `object` anywhere inside it."""
-    return any(tok in {"Any", "object"} for tok in _IDENT_TOKEN_RE.findall(type_str))
-
-
-def _module_visible_type_names(module_name: str, index: CodebaseIndex) -> set[str]:
-    """Collect class names and imported symbols visible at top level in `module_name`."""
-    names: set[str] = set(index.module_imports.get(module_name, {}).keys())
-    for cls in index.classes.values():
-        if cls.module_name == module_name:
-            names.add(cls.name)
-    return names
-
-
-def _all_type_tokens_visible(type_str: str, visible_names: set[str]) -> bool:
-    """Return True if every identifier token in `type_str` is a builtin or in-scope symbol."""
-    tokens = _IDENT_TOKEN_RE.findall(type_str)
-    return bool(tokens) and all(
-        tok in _BUILTIN_TYPE_NAMES or tok in visible_names for tok in tokens
-    )
-
-
 def _rule_nt204_unused_union_param(
     func: FunctionInfo,
     param: ParamInfo,
     stats: ParamCallStats,
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
 ) -> NarrowingCandidate | None:
     """NT204: Parameter union `A | B | C` has unused non-None branch(es) across callers."""
     members = param.union_members
@@ -3180,14 +2556,14 @@ def _rule_nt204_unused_union_param(
             return None
         observed_types.add(param.default_type)
 
-    used, unused = _partition_union_members(members, observed_types)
+    used, unused = partition_union_members(members, observed_types)
     if not used or not unused or unused == ["None"] or used == ["None"]:
         return None
 
     call_count = len(stats.observations) + stats.omitted_count
     only_test = all(obs.is_test_caller for obs in stats.observations)
     drops_none = "None" in unused and param.default_is_none
-    if drops_none and _cannot_drop_param_none_default(func, param):
+    if drops_none and cannot_drop_param_none_default(func, param):
         return None
     score, notes = score_tier2_unused_optional_param(
         OptionalParamScoreContext(
@@ -3234,13 +2610,13 @@ def _rule_nt205_constant_bool_param(
     func: FunctionInfo,
     param: ParamInfo,
     stats: ParamCallStats,
-    ctx: _RuleEvalContext,
+    ctx: RuleEvalContext,
 ) -> NarrowingCandidate | None:
     """NT205: Boolean parameter always receives a single constant (True or False)."""
     if not param.is_bool or param.annotation_str is None:
         return None
 
-    counts = _collect_literal_counts(
+    counts = collect_literal_counts(
         stats=stats,
         expected_kind="bool",
         has_default=param.has_default,
@@ -3279,219 +2655,11 @@ def _rule_nt205_constant_bool_param(
             f"Boolean parameter `{param.name}` in `{func.name}` always receives "
             f"{only_lit.value!r} across {total_calls} call(s); narrow to {suggested}"
         ),
-        evidence=_build_callsite_literal_evidence(counts, total_calls, notes),
+        evidence=build_callsite_literal_evidence(counts, total_calls, notes),
         score=score,
         is_public=not func.is_private,
         is_single_constant=True,
     )
-
-
-def _collect_literal_counts(
-    *,
-    stats: ParamCallStats,
-    expected_kind: str,
-    has_default: bool,
-    default_literal: ExtractedLiteral | None,
-) -> Counter[ExtractedLiteral] | None:
-    """Aggregate literal counts across observations and parameter/field defaults."""
-    counts: Counter[ExtractedLiteral] = Counter()
-    for obs in stats.observations:
-        if obs.is_unknown or obs.is_none or not obs.literals:
-            return None
-        for lit in obs.literals:
-            if lit.kind != expected_kind:
-                return None
-            counts[lit] += 1
-
-    if has_default:
-        if default_literal is None or default_literal.kind != expected_kind:
-            return None
-        if stats.omitted_count > 0:
-            counts[default_literal] += stats.omitted_count
-        else:
-            counts.setdefault(default_literal, 0)
-    return counts
-
-
-def _partition_union_members(
-    members: tuple[str, ...],
-    observed_types: set[str],
-) -> tuple[list[str], list[str]]:
-    """Split union members into `(used, unused)` based on observed type names.
-
-    Returns `(list(members), [])` (no narrowing) if any observed type cannot be
-    matched to at least one declared member, which indicates an unresolved type
-    alias, protocol, or subclass relationship.
-    """
-    expanded_observed = _expand_observed_union_types(observed_types)
-    union_has_bool = any(m.strip() in {"bool", "builtins.bool"} for m in members)
-    union_has_int = any(m.strip() in {"int", "builtins.int"} for m in members)
-
-    for obs in expanded_observed:
-        if not any(
-            matches_union_member(
-                obs,
-                member,
-                union_has_bool=union_has_bool,
-                union_has_int=union_has_int,
-            )
-            for member in members
-        ):
-            return (list(members), [])
-
-    used: list[str] = []
-    unused: list[str] = []
-    for member in members:
-        if any(
-            matches_union_member(
-                obs,
-                member,
-                union_has_bool=union_has_bool,
-                union_has_int=union_has_int,
-            )
-            for obs in expanded_observed
-        ):
-            used.append(member)
-        else:
-            unused.append(member)
-    return (used, unused)
-
-
-def _expand_observed_union_types(observed_types: set[str]) -> set[str]:
-    """Flatten any union type strings in `observed_types` into their constituent members."""
-    expanded: set[str] = set()
-    for obs in observed_types:
-        try:
-            ann = cst.Annotation(annotation=cst.parse_expression(obs))
-        except cst.ParserSyntaxError:
-            expanded.add(obs)
-            continue
-        sub_members = extract_union_members(ann)
-        if sub_members is not None:
-            expanded.update(sub_members)
-        else:
-            expanded.add(obs)
-    return expanded
-
-
-_MAX_LITERAL_STR_LEN = 40
-_PROSE_WORD_THRESHOLD = 3
-
-
-def _has_prose_or_overlong_literal(literals: set[ExtractedLiteral]) -> bool:
-    """Return True if any string literal looks like UI prose or exceeds the token length cap."""
-    return any(
-        lit.kind == "str"
-        and isinstance(lit.value, str)
-        and (
-            len(lit.value) > _MAX_LITERAL_STR_LEN
-            or len(lit.value.strip().split()) >= _PROSE_WORD_THRESHOLD
-        )
-        for lit in literals
-    )
-
-
-def _cannot_drop_param_none_default(func: FunctionInfo, param: ParamInfo) -> bool:
-    """Return True if dropping `= None` on `param` would violate Python default ordering."""
-    if not param.default_is_none or param.kind == "kwonly":
-        return False
-    for prev in func.parameters:
-        if prev is param:
-            break
-        if prev.kind in {"posonly", "regular"} and prev.has_default:
-            return True
-    return False
-
-
-def _cannot_drop_field_none_default(cls: ClassInfo, fld: FieldInfo) -> bool:
-    """Return True if dropping `= None` on dataclass/NamedTuple `fld` breaks field ordering."""
-    if not fld.default_is_none or fld.is_kw_only:
-        return False
-    for prev in cls.fields:
-        if prev is fld:
-            break
-        if not prev.is_kw_only and prev.has_default:
-            return True
-    return False
-
-
-def _class_has_subclasses(cls: ClassInfo, index: CodebaseIndex) -> bool:
-    """Return True if any indexed class inherits from `cls`."""
-    for other in index.classes.values():
-        if other.qualname == cls.qualname:
-            continue
-        for base in other.bases:
-            if base in {cls.name, cls.qualname} or base.rsplit(".", maxsplit=1)[-1] == cls.name:
-                return True
-    return False
-
-
-def _skip_param_narrowing_for_hierarchy(func: FunctionInfo) -> bool:
-    """Skip contravariant parameter narrowing on overrides, external subclasses, ABCs, or dunders."""
-    return (
-        _may_override_base_contract(func)
-        or func.is_abstract
-        or func.in_protocol_or_abc
-        or _is_data_model_dunder(func)
-    )
-
-
-def _skip_return_narrowing_for_protocol(
-    func: FunctionInfo,
-    config: NarrowerConfig,
-    *,
-    invariant: bool = False,
-) -> bool:
-    """Skip return narrowing on protocol/ABC/base hooks, and on overrides when `invariant=True`."""
-    return (
-        func.is_abstract
-        or func.in_protocol_or_abc
-        or func.is_overridden
-        or (func.in_base_class and not func.is_private and not config.closed_world)
-        or (invariant and _may_override_base_contract(func))
-        or _is_data_model_dunder(func)
-    )
-
-
-def _may_override_base_contract(func: FunctionInfo) -> bool:
-    """Return True if `func` overrides an indexed base method or is a public external-subclass method."""
-    return func.is_override or (
-        func.in_external_subclass and not func.is_private and func.name != "__init__"
-    )
-
-
-def _is_data_model_dunder(func: FunctionInfo) -> bool:
-    """Return True if func is a fixed Python data-model method or PEP 562 module hook."""
-    if func.is_method:
-        return func.name in DATA_MODEL_DUNDER_METHODS
-    return func.name in MODULE_DUNDER_FUNCTIONS
-
-
-def _non_receiver_params(func: FunctionInfo) -> list[ParamInfo]:
-    """Return parameters excluding `self`/`cls` on bound methods."""
-    if func.is_method and not func.is_staticmethod and func.parameters:
-        return func.parameters[1:]
-    return func.parameters
-
-
-def _build_callsite_literal_evidence(
-    counts: Counter[ExtractedLiteral],
-    total_calls: int,
-    notes: list[str],
-) -> list[EvidenceItem]:
-    """Format human-readable value distribution and score factor evidence."""
-    dist_parts = [
-        f"{lit.value!r} ({count}x)" if count > 0 else f"{lit.value!r} (default)"
-        for lit, count in counts.most_common()
-    ]
-    items = [
-        EvidenceItem(
-            kind="call_sites",
-            detail=f"Observed {total_calls} call(s): {', '.join(dist_parts)}",
-        )
-    ]
-    items.extend(EvidenceItem(kind="score_factor", detail=note) for note in notes)
-    return items
 
 
 def _filter_ignored_and_scored(
