@@ -9,6 +9,7 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 - Parameter rules no longer narrow `@singledispatch` base functions or `@<f>.register` implementations, whose annotations select the runtime dispatch target.
+- Tuple literals infer precise element types (`((1, 2), "a")` -> `tuple[tuple[int, int], str]`) instead of a bare `tuple` (implicit `tuple[Any, ...]`); `NT108`/`NT111` now narrow tuple returns such as `tuple[int, str]` and `list[tuple[int, int]]`, and `NT106` keeps a declared `object`/`Any` slot rather than emit a bare container.
 - `NT206` no longer narrows a `dict` parameter whose function body reads or writes a key no caller passes, uses a dynamic key, or calls `update()` on it.
 
 ### Internal

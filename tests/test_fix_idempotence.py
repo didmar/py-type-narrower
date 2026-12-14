@@ -48,8 +48,8 @@ def _num{n}(flag: bool) -> int | str | None:
     return None
 """,
     "NT106": """
-def _pair{n}(a: int) -> tuple[int, ...]:
-    return (a, a)
+def _pair{n}(a: int) -> tuple[object, ...]:
+    return ((a, a), "tag")
 """,
     "NT108": """
 from typing import Any

@@ -84,8 +84,8 @@ def infer_expr_types_in_scope(
         left = infer_expr_types_in_scope(expr.body, local_types, known_class_names)
         right = infer_expr_types_in_scope(expr.orelse, local_types, known_class_names)
         return (left | right) if (left is not None and right is not None) else None
-    if isinstance(expr, (cst.List, cst.Set)):
-        return {_infer_homogeneous_seq_type(expr, local_types, known_class_names)}
+    if isinstance(expr, (cst.List, cst.Set, cst.Tuple)):
+        return {_infer_container_literal_type(expr, local_types, known_class_names)}
     simple = infer_simple_expr_type(expr)
     if simple is not None:
         return {simple}
@@ -120,6 +120,17 @@ def _lookup_scoped_expr_type(expr: cst.BaseExpression, local_types: dict[str, st
     return typ
 
 
+def _infer_container_literal_type(
+    expr: cst.List | cst.Set | cst.Tuple,
+    local_types: dict[str, str],
+    known_class_names: set[str],
+) -> str:
+    """Infer a parameterized type for a list, set or tuple literal, else its bare container."""
+    if isinstance(expr, cst.Tuple):
+        return _infer_fixed_tuple_type(expr, local_types, known_class_names)
+    return _infer_homogeneous_seq_type(expr, local_types, known_class_names)
+
+
 def _infer_homogeneous_seq_type(
     expr: cst.List | cst.Set,
     local_types: dict[str, str],
@@ -143,6 +154,28 @@ def _infer_homogeneous_seq_type(
     if len(elem_types) == 1:
         return f"{container}[{next(iter(elem_types))}]"
     return container
+
+
+def _infer_fixed_tuple_type(
+    expr: cst.Tuple,
+    local_types: dict[str, str],
+    known_class_names: set[str],
+) -> str:
+    """Infer `tuple[T1, T2, ...]` when every element has one precise type, else bare `tuple`."""
+    if not expr.elements:
+        return "tuple"
+    elem_types: list[str] = []
+    for elem in expr.elements:
+        if isinstance(elem, cst.StarredElement):
+            return "tuple"
+        inferred = infer_expr_types_in_scope(elem.value, local_types, known_class_names)
+        if inferred is None or len(inferred) != 1:
+            return "tuple"
+        only = next(iter(inferred))
+        if only in {"list", "dict", "set", "frozenset", "tuple"}:
+            return "tuple"
+        elem_types.append(only)
+    return f"tuple[{', '.join(elem_types)}]"
 
 
 class _LocalAssignmentVisitor(cst.CSTVisitor):

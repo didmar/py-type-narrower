@@ -472,7 +472,8 @@ def _resolve_fixed_tuple_slot_types(
         if union_members is not None and not unknown and obs:
             used, _unused = partition_union_members(union_members, obs)
             resolved.append(format_union_type(used) if used else elem_type_str)
-        elif is_broad and not unknown and obs:
+        elif is_broad and not unknown and obs and not obs & BARE_GENERIC_CONTAINERS:
+            # A bare container would swap `object` for an implicit `tuple[Any, ...]`: keep it.
             resolved.append(format_union_type(sorted(obs)))
         else:
             resolved.append(elem_type_str)

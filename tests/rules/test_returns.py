@@ -656,3 +656,43 @@ class Child(Base):
     assert "async def afail() -> NoReturn:" in rewritten
     assert "from typing import NoReturn" in rewritten
     assert "    def stop(self) -> None:\n        print" in rewritten
+
+
+def test_nested_tuple_literals_infer_precise_element_types(tmp_path: Path) -> None:
+    code = """from typing import Any
+
+def nested() -> tuple[object, ...]:
+    return ((1, 2), "a")
+
+def nested_mixed(flag: bool) -> tuple[object, ...]:
+    if flag:
+        return ((1, 2), "a")
+    return ((1, "x"), "b")
+
+def nested_starred(xs: list[int]) -> tuple[object, ...]:
+    return ((*xs,), "a")
+
+def pair() -> Any:
+    return (1, "a")
+
+def pairs() -> Any:
+    return [(1, 2), (3, 4)]
+
+def pairs_any() -> list[Any]:
+    return [(1, 2)]
+
+def empty_pair() -> Any:
+    return ()
+"""
+    cands = run_on_code(tmp_path, code, max_tier=1)
+    assert _by_symbol(cands, RuleCode.NT106) == {
+        "nested": "tuple[tuple[int, int], str]",
+        "nested_mixed": "tuple[tuple[int, int] | tuple[int, str], str]",
+        # A starred inner tuple only infers bare `tuple`: keep the declared `object` slot.
+        "nested_starred": "tuple[object, str]",
+    }
+    assert _by_symbol(cands, RuleCode.NT108) == {
+        "pair": "tuple[int, str]",
+        "pairs": "list[tuple[int, int]]",
+    }
+    assert _by_symbol(cands, RuleCode.NT111) == {"pairs_any": "list[tuple[int, int]]"}
