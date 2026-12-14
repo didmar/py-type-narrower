@@ -583,3 +583,76 @@ def maybe_fail(flag: bool) -> None:
     assert "def abort_branch(flag: bool) -> NoReturn:" in rewritten
     assert "def not_impl() -> None:" in rewritten
     assert "def maybe_fail(flag: bool) -> None:" in rewritten
+
+
+def _by_symbol(cands: list, code: RuleCode) -> dict[str, str]:
+    return {c.symbol.split(".", 1)[1]: c.suggested_type for c in cands if c.code == code}
+
+
+def test_nt106_narrows_override_but_not_overridden_base(tmp_path: Path) -> None:
+    code = """class B:
+    def f(self) -> tuple[int, ...]:
+        return (1, 2, 3)
+
+class C(B):
+    def f(self) -> tuple[int, ...]:
+        return (1,)
+"""
+    cands = run_on_code(tmp_path, code, max_tier=1)
+    # Returns are covariant: narrowing the override is sound, narrowing the base is not.
+    assert _by_symbol(cands, RuleCode.NT106) == {"C.f": "tuple[int]"}
+
+
+def test_nt108_union_of_classes_and_covariant_override(tmp_path: Path) -> None:
+    code = """from typing import Any
+
+class A: ...
+class B: ...
+
+def pick(flag: bool) -> Any:
+    if flag:
+        return A()
+    return B()
+
+class Base:
+    def f(self) -> Any:
+        return 1
+
+class Child(Base):
+    def f(self) -> Any:
+        return "x"
+"""
+    cands = run_on_code(tmp_path, code, max_tier=1)
+    assert _by_symbol(cands, RuleCode.NT108) == {"pick": "A | B", "Child.f": "str"}
+
+    rewritten = rewrite_module_source(code, [c for c in cands if c.code == RuleCode.NT108])
+    assert "def pick(flag: bool) -> A | B:" in rewritten
+    assert "    def f(self) -> Any:\n        return 1" in rewritten
+
+
+def test_nt112_async_raise_from_and_override(tmp_path: Path) -> None:
+    code = """async def afail() -> None:
+    raise ValueError
+
+def chained() -> None:
+    raise ValueError("x") from None
+
+class Base:
+    def stop(self) -> None:
+        print("stopping")
+
+class Child(Base):
+    def stop(self) -> None:
+        raise RuntimeError("cannot stop")
+"""
+    cands = run_on_code(tmp_path, code, max_tier=1)
+    assert _by_symbol(cands, RuleCode.NT112) == {
+        "afail": "NoReturn",
+        "chained": "NoReturn",
+        "Child.stop": "NoReturn",
+    }
+
+    rewritten = rewrite_module_source(code, [c for c in cands if c.code == RuleCode.NT112])
+    assert "async def afail() -> NoReturn:" in rewritten
+    assert "from typing import NoReturn" in rewritten
+    assert "    def stop(self) -> None:\n        print" in rewritten

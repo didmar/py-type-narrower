@@ -1,14 +1,18 @@
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
 
+from py_type_narrower import verifier
 from py_type_narrower.config import NarrowerConfig
 from py_type_narrower.indexer import index_files
 from py_type_narrower.models import CheckerDiagnostic, RuleCode, VerificationStatus
 from py_type_narrower.rules import run_rules
 from py_type_narrower.verifier import (
     CustomCommandAdapter,
+    MypyAdapter,
+    PyrightAdapter,
     TyAdapter,
     _parse_mypy_output,
     _parse_pyright_json,
@@ -233,3 +237,117 @@ def _status(ok: bool) -> str:
     verified, rejected = verify_candidates(cands, index.files, tmp_path, adapter)
     assert [c.code for c in verified] == [RuleCode.NT103]
     assert rejected == []
+
+
+class _FakeRun:
+    """Stand-in for `subprocess.run` that records argv and returns canned output."""
+
+    def __init__(self, stdout: str = "", stderr: str = "", returncode: int = 1) -> None:
+        self.calls: list[list[str]] = []
+        self._result = (stdout, stderr, returncode)
+
+    def __call__(self, cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        self.calls.append(list(cmd))
+        stdout, stderr, returncode = self._result
+        return subprocess.CompletedProcess(cmd, returncode, stdout, stderr)
+
+
+def _only_on_path(monkeypatch: pytest.MonkeyPatch, *names: str) -> None:
+    monkeypatch.setattr(verifier.shutil, "which", lambda n: f"/bin/{n}" if n in names else None)
+
+
+def test_adapters_pass_python_exe_and_parse_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    py = Path("/venv/bin/python")
+    ty_run = _FakeRun(stdout="mod.py:3:5: error[invalid-return-type] Bad return\n")
+    monkeypatch.setattr(verifier.subprocess, "run", ty_run)
+    ty_diags = TyAdapter().check(tmp_path, python_exe=py)
+    assert ty_run.calls[0][-2:] == ["--python", str(py)]
+    assert {(d.file, d.line, d.rule) for d in ty_diags} == {("mod.py", 3, "invalid-return-type")}
+
+    mypy_run = _FakeRun(stdout="mod.py:2:1: error: Incompatible types  [assignment]\n")
+    monkeypatch.setattr(verifier.subprocess, "run", mypy_run)
+    mypy_diags = MypyAdapter().check(tmp_path, python_exe=py)
+    assert mypy_run.calls[0][-3:] == ["--python-executable", str(py), "."]
+    assert {(d.file, d.line, d.rule) for d in mypy_diags} == {("mod.py", 2, "assignment")}
+
+    payload = {
+        "generalDiagnostics": [
+            "not-a-dict",
+            {
+                "file": str(tmp_path / "mod.py"),
+                "severity": "error",
+                "rule": "reportArgumentType",
+                "message": "Bad arg",
+                "range": {"start": {"line": 4, "character": 0}},
+            },
+        ]
+    }
+    pyright_run = _FakeRun(stdout=json.dumps(payload))
+    monkeypatch.setattr(verifier.subprocess, "run", pyright_run)
+    adapter = PyrightAdapter("basedpyright")
+    pyright_diags = adapter.check(tmp_path, python_exe=py)
+    assert pyright_run.calls[0] == ["basedpyright", "--outputjson", "--pythonpath", str(py)]
+    assert {(d.file, d.line, d.col) for d in pyright_diags} == {("mod.py", 5, 1)}
+    assert adapter.name == "basedpyright"
+
+
+def test_pyright_unparseable_json_yields_no_diagnostics(tmp_path: Path) -> None:
+    assert _parse_pyright_json("not json {", tmp_path) == set()
+
+
+def test_custom_adapter_failure_output_handling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    adapter = CustomCommandAdapter("my-checker --strict")
+
+    monkeypatch.setattr(
+        verifier.subprocess, "run", _FakeRun(stdout="mod.py:1:1: error[x] typed failure\n")
+    )
+    assert {d.file for d in adapter.check(tmp_path)} == {"mod.py"}
+
+    monkeypatch.setattr(
+        verifier.subprocess, "run", _FakeRun(stdout="something broke\n\n", stderr="  details  ")
+    )
+    raw = adapter.check(tmp_path)
+    assert {(d.file, d.message) for d in raw} == {
+        ("<custom>", "something broke"),
+        ("<custom>", "details"),
+    }
+
+    _only_on_path(monkeypatch)
+    assert not adapter.is_available()
+    assert not CustomCommandAdapter("").is_available()
+
+
+def test_resolve_verifier_requested_checker_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _only_on_path(monkeypatch)
+    with pytest.raises(RuntimeError, match="`mypy` was not found"):
+        resolve_verifier("mypy", tmp_path)
+    _only_on_path(monkeypatch, "pyright")
+    assert resolve_verifier(" Pyright ", tmp_path).name == "pyright"
+
+
+def test_auto_verifier_detection_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert isinstance(
+        resolve_verifier("auto", tmp_path, custom_command="true"), CustomCommandAdapter
+    )
+
+    _only_on_path(monkeypatch, "ty", "mypy")
+    assert resolve_verifier("auto", tmp_path).name == "ty"
+
+    (tmp_path / "pyproject.toml").write_text("[tool.mypy]\nstrict = true\n", encoding="utf-8")
+    assert resolve_verifier("auto", tmp_path).name == "mypy"
+
+    (tmp_path / "pyproject.toml").write_text("tool = 3\n", encoding="utf-8")
+    assert resolve_verifier("auto", tmp_path).name == "ty"
+
+    (tmp_path / "pyproject.toml").write_text("[tool.mypy\n", encoding="utf-8")
+    assert resolve_verifier("auto", tmp_path).name == "ty"
+
+    _only_on_path(monkeypatch)
+    with pytest.raises(RuntimeError, match="No supported type checker"):
+        resolve_verifier("auto", tmp_path)
