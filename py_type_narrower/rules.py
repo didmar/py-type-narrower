@@ -2141,12 +2141,6 @@ def _resolve_scaffold_field_type(
     return format_union_type(ordered)
 
 
-def _all_type_tokens_visible(type_str: str, visible_names: set[str]) -> bool:
-    """Return True if every identifier in `type_str` is a builtin or visible in the module."""
-    tokens = _IDENT_TOKEN_RE.findall(type_str)
-    return all(tok in _BUILTIN_TYPE_NAMES or tok in visible_names for tok in tokens)
-
-
 def _make_scaffold_class_name(
     func: FunctionInfo,
     param_name: str | None,
