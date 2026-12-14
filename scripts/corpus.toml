@@ -1,5 +1,8 @@
 # Corpus manifest for testing py-type-narrower against real-world repositories.
 # Run with: uv run python scripts/run_corpus.py --group starter
+# External repos are pinned to a commit `ref` so `scripts/corpus_baseline.json` stays
+# comparable; bump the refs and re-run with --write-baseline to move the corpus forward.
+# Check: uv run python scripts/run_corpus.py --group all --baseline scripts/corpus_baseline.json
 
 [[repos]]
 name = "py-type-narrower"
@@ -12,6 +15,7 @@ notes = "Dogfooding: closed-world CLI + library with clean ty baseline"
 [[repos]]
 name = "black"
 url = "https://github.com/psf/black.git"
+ref = "1e4ab756e6fa080d98b15776b713a9756022f2fa"
 paths = ["src/black"]
 closed_world = true
 groups = ["starter"]
@@ -20,6 +24,7 @@ notes = "Closed-world AST formatter with internal helpers, dataclasses, and mode
 [[repos]]
 name = "httpx"
 url = "https://github.com/encode/httpx.git"
+ref = "7cff5f79bc78649bbcd3fd9aa7a74c86e0f63016"
 paths = ["httpx"]
 closed_world = false
 groups = ["starter"]
@@ -28,6 +33,7 @@ notes = "Compact typed HTTP library with state machines and str|bytes unions"
 [[repos]]
 name = "rich"
 url = "https://github.com/Textualize/rich.git"
+ref = "3a109ccdffe5b2d0e30684a304fbd388e99ce57b"
 paths = ["rich"]
 closed_world = false
 groups = ["starter"]
@@ -36,6 +42,7 @@ notes = "UI/formatting library rich in style/alignment string modes and class at
 [[repos]]
 name = "pdm"
 url = "https://github.com/pdm-project/pdm.git"
+ref = "4d5c6216fe96c6cb476d1e993a852d6760f7e1ae"
 paths = ["src/pdm"]
 closed_world = true
 groups = ["starter"]
@@ -44,6 +51,7 @@ notes = "Closed-world packaging CLI with config dataclasses, flags, and plugin h
 [[repos]]
 name = "mcp-python-sdk"
 url = "https://github.com/modelcontextprotocol/python-sdk.git"
+ref = "77001c96f9507be0f4d009b83210a384a5e08bda"
 paths = ["src/mcp"]
 closed_world = false
 groups = ["modern"]
@@ -52,6 +60,7 @@ notes = "Modern Python 3.10+ protocol SDK with dataclasses, unions, and event li
 [[repos]]
 name = "typer"
 url = "https://github.com/fastapi/typer.git"
+ref = "2517edde5a1292a712e2f16e600754c52c6f00d9"
 paths = ["typer"]
 closed_world = false
 groups = ["modern"]
@@ -60,6 +69,7 @@ notes = "Decorator/DI CLI framework with Optional defaults and dynamic invocatio
 [[repos]]
 name = "pydantic"
 url = "https://github.com/pydantic/pydantic.git"
+ref = "6449f80db0214a95178b6b80a3613451b924a4f1"
 paths = ["pydantic"]
 closed_world = false
 groups = ["stress"]
@@ -68,6 +78,7 @@ notes = "Metaprogramming-heavy library with complex core_schema unions and subcl
 [[repos]]
 name = "textual"
 url = "https://github.com/Textualize/textual.git"
+ref = "5e5b7ef58b8c5572c13a3ff9027d756623661495"
 paths = ["src/textual"]
 closed_world = false
 groups = ["stress"]
@@ -76,6 +87,7 @@ notes = "Large widget framework with deep inheritance, reactive descriptors, and
 [[repos]]
 name = "pytest"
 url = "https://github.com/pytest-dev/pytest.git"
+ref = "6ee1cb9c1dd5892ddf34f5e152128cf30015331e"
 paths = ["src/_pytest"]
 closed_world = true
 groups = ["stress"]
@@ -84,6 +96,7 @@ notes = "Large plugin-based tool (pluggy hooks, fixtures, Optional attributes)"
 [[repos]]
 name = "libcst"
 url = "https://github.com/Instagram/LibCST.git"
+ref = "d9a255843b5cdbecc6834684d233bce1f2987f9d"
 paths = ["libcst"]
 closed_world = false
 groups = ["stress"]

@@ -1,0 +1,1697 @@
+{
+  "tool_version": "0.2.0",
+  "tool_commit": "7fec51d",
+  "options": {
+    "group": "all",
+    "repos": [],
+    "verify": true,
+    "verifier": "ty",
+    "min_confidence": 50,
+    "tier": null,
+    "select": null,
+    "ignore": null
+  },
+  "rules": {
+    "NT101": {
+      "accepted": 2,
+      "rejected": 0,
+      "acceptance": 1.0
+    },
+    "NT102": {
+      "accepted": 30,
+      "rejected": 0,
+      "acceptance": 1.0
+    },
+    "NT103": {
+      "accepted": 11,
+      "rejected": 0,
+      "acceptance": 1.0
+    },
+    "NT104": {
+      "accepted": 1,
+      "rejected": 0,
+      "acceptance": 1.0
+    },
+    "NT105": {
+      "accepted": 2,
+      "rejected": 0,
+      "acceptance": 1.0
+    },
+    "NT106": {
+      "accepted": 4,
+      "rejected": 1,
+      "acceptance": 0.8
+    },
+    "NT108": {
+      "accepted": 10,
+      "rejected": 1,
+      "acceptance": 0.909
+    },
+    "NT109": {
+      "accepted": 3,
+      "rejected": 1,
+      "acceptance": 0.75
+    },
+    "NT110": {
+      "accepted": 3,
+      "rejected": 0,
+      "acceptance": 1.0
+    },
+    "NT112": {
+      "accepted": 16,
+      "rejected": 0,
+      "acceptance": 1.0
+    },
+    "NT201": {
+      "accepted": 72,
+      "rejected": 8,
+      "acceptance": 0.9
+    },
+    "NT202": {
+      "accepted": 6,
+      "rejected": 1,
+      "acceptance": 0.857
+    },
+    "NT203": {
+      "accepted": 6,
+      "rejected": 1,
+      "acceptance": 0.857
+    },
+    "NT204": {
+      "accepted": 5,
+      "rejected": 3,
+      "acceptance": 0.625
+    },
+    "NT205": {
+      "accepted": 2,
+      "rejected": 1,
+      "acceptance": 0.667
+    },
+    "NT206": {
+      "accepted": 1,
+      "rejected": 0,
+      "acceptance": 1.0
+    },
+    "NT207": {
+      "accepted": 2,
+      "rejected": 0,
+      "acceptance": 1.0
+    }
+  },
+  "repos": {
+    "black": {
+      "commit": "1e4ab75",
+      "findings": [
+        {
+          "file": "src/black/report.py",
+          "symbol": "black.report.Report.return_code",
+          "target_name": "None",
+          "code": "NT103",
+          "suggested_type": "Literal[0, 1, 123]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/black/linegen.py",
+          "symbol": "black.linegen.LineGenerator.line",
+          "target_name": "indent",
+          "code": "NT201",
+          "suggested_type": "Literal[-1, 0, 1]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/black/files.py",
+          "symbol": "black.files.resolves_outside_root_or_cannot_stat",
+          "target_name": "report",
+          "code": "NT202",
+          "suggested_type": "Report",
+          "status": "accepted"
+        }
+      ]
+    },
+    "httpx": {
+      "commit": "7cff5f7",
+      "findings": [
+        {
+          "file": "httpx/_config.py",
+          "symbol": "httpx._config.Timeout.as_dict",
+          "target_name": "None",
+          "code": "NT109",
+          "suggested_type": "dict[Literal[\"connect\", \"pool\", \"read\", \"write\"], float | None]",
+          "status": "accepted"
+        },
+        {
+          "file": "httpx/_multipart.py",
+          "symbol": "httpx._multipart.MultipartStream.get_headers",
+          "target_name": "None",
+          "code": "NT109",
+          "suggested_type": "dict[Literal[\"Content-Length\", \"Content-Type\", \"Transfer-Encoding\"], str]",
+          "status": "rejected"
+        },
+        {
+          "file": "httpx/_urls.py",
+          "symbol": "httpx._urls.QueryParams.__setitem__",
+          "target_name": "None",
+          "code": "NT112",
+          "suggested_type": "NoReturn",
+          "status": "accepted"
+        },
+        {
+          "file": "httpx/_urls.py",
+          "symbol": "httpx._urls.QueryParams.update",
+          "target_name": "None",
+          "code": "NT112",
+          "suggested_type": "NoReturn",
+          "status": "accepted"
+        },
+        {
+          "file": "httpx/_multipart.py",
+          "symbol": "httpx._multipart._format_form_param",
+          "target_name": "name",
+          "code": "NT201",
+          "suggested_type": "Literal[\"filename\", \"name\"]",
+          "status": "accepted"
+        }
+      ]
+    },
+    "rich": {
+      "commit": "3a109cc",
+      "findings": [
+        {
+          "file": "rich/progress.py",
+          "symbol": "rich.progress.Progress.get_default_columns",
+          "target_name": "None",
+          "code": "NT106",
+          "suggested_type": "tuple[ProgressColumn, ProgressColumn, ProgressColumn, ProgressColumn]",
+          "status": "accepted"
+        },
+        {
+          "file": "rich/progress.py",
+          "symbol": "rich.progress._Reader.writelines",
+          "target_name": "None",
+          "code": "NT112",
+          "suggested_type": "NoReturn",
+          "status": "accepted"
+        },
+        {
+          "file": "rich/filesize.py",
+          "symbol": "rich.filesize.pick_unit_and_suffix",
+          "target_name": "base",
+          "code": "NT201",
+          "suggested_type": "Literal[1000, 1024]",
+          "status": "accepted"
+        },
+        {
+          "file": "rich/console.py",
+          "symbol": "rich.console.Console.get_style",
+          "target_name": "default",
+          "code": "NT204",
+          "suggested_type": "str | None",
+          "status": "rejected"
+        },
+        {
+          "file": "rich/console.py",
+          "symbol": "rich.console.Console.render_str",
+          "target_name": "style",
+          "code": "NT204",
+          "suggested_type": "str",
+          "status": "rejected"
+        },
+        {
+          "file": "rich/text.py",
+          "symbol": "rich.text.Text.from_ansi",
+          "target_name": "style",
+          "code": "NT204",
+          "suggested_type": "str",
+          "status": "accepted"
+        },
+        {
+          "file": "rich/text.py",
+          "symbol": "rich.text.Text.highlight_words",
+          "target_name": "style",
+          "code": "NT204",
+          "suggested_type": "str",
+          "status": "accepted"
+        }
+      ]
+    },
+    "pdm": {
+      "commit": "4d5c621",
+      "findings": [
+        {
+          "file": "src/pdm/project/lockfile/pylock.py",
+          "symbol": "pdm.project.lockfile.pylock.PyLock.groups",
+          "target_name": "None",
+          "code": "NT102",
+          "suggested_type": "list[str]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/pdm/models/caches.py",
+          "symbol": "pdm.models.caches.WheelCache._get_path_parts",
+          "target_name": "None",
+          "code": "NT106",
+          "suggested_type": "tuple[str, str, str, str]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/pdm/models/python.py",
+          "symbol": "pdm.models.python.PythonInfo.version_tuple",
+          "target_name": "None",
+          "code": "NT106",
+          "suggested_type": "tuple[int, int, int]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/pdm/models/in_process/env_spec.py",
+          "symbol": "pdm.models.in_process.env_spec.get_current_env_spec",
+          "target_name": "None",
+          "code": "NT109",
+          "suggested_type": "dict[Literal[\"gil_disabled\", \"implementation\", \"platform\", \"requires_python\"], str | bool]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/pdm/formats/flit.py",
+          "symbol": "pdm.formats.flit.FlitMetaConverter.includes",
+          "target_name": "None",
+          "code": "NT112",
+          "suggested_type": "NoReturn",
+          "status": "accepted"
+        },
+        {
+          "file": "src/pdm/formats/poetry.py",
+          "symbol": "pdm.formats.poetry.PoetryMetaConverter.build",
+          "target_name": "None",
+          "code": "NT112",
+          "suggested_type": "NoReturn",
+          "status": "accepted"
+        },
+        {
+          "file": "src/pdm/formats/poetry.py",
+          "symbol": "pdm.formats.poetry.PoetryMetaConverter.dev_dependencies",
+          "target_name": "None",
+          "code": "NT112",
+          "suggested_type": "NoReturn",
+          "status": "accepted"
+        },
+        {
+          "file": "src/pdm/formats/poetry.py",
+          "symbol": "pdm.formats.poetry.PoetryMetaConverter.excludes",
+          "target_name": "None",
+          "code": "NT112",
+          "suggested_type": "NoReturn",
+          "status": "accepted"
+        },
+        {
+          "file": "src/pdm/formats/poetry.py",
+          "symbol": "pdm.formats.poetry.PoetryMetaConverter.group_dependencies",
+          "target_name": "None",
+          "code": "NT112",
+          "suggested_type": "NoReturn",
+          "status": "accepted"
+        },
+        {
+          "file": "src/pdm/formats/poetry.py",
+          "symbol": "pdm.formats.poetry.PoetryMetaConverter.package_mode",
+          "target_name": "None",
+          "code": "NT112",
+          "suggested_type": "NoReturn",
+          "status": "accepted"
+        },
+        {
+          "file": "src/pdm/formats/poetry.py",
+          "symbol": "pdm.formats.poetry.PoetryMetaConverter.sources",
+          "target_name": "None",
+          "code": "NT112",
+          "suggested_type": "NoReturn",
+          "status": "accepted"
+        },
+        {
+          "file": "src/pdm/cli/options.py",
+          "symbol": "pdm.cli.options.from_splitted_env",
+          "target_name": "name",
+          "code": "NT201",
+          "suggested_type": "Literal[\"PDM_SKIP_HOOKS\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/pdm/cli/options.py",
+          "symbol": "pdm.cli.options.from_splitted_env",
+          "target_name": "separator",
+          "code": "NT201",
+          "suggested_type": "Literal[\",\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/pdm/cli/options.py",
+          "symbol": "pdm.cli.options.split_lists",
+          "target_name": "separator",
+          "code": "NT201",
+          "suggested_type": "Literal[\",\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/pdm/formats/requirements.py",
+          "symbol": "pdm.formats.requirements.convert_url_to_source",
+          "target_name": "type",
+          "code": "NT201",
+          "suggested_type": "Literal[\"find_links\", \"index\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/pdm/models/in_process/__init__.py",
+          "symbol": "pdm.models.in_process._in_process_script",
+          "target_name": "name",
+          "code": "NT201",
+          "suggested_type": "Literal[\"env_spec.py\", \"parse_setup.py\", \"sysconfig_get_paths.py\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/pdm/models/setup.py",
+          "symbol": "pdm.models.setup._SetupReader._find_single_string",
+          "target_name": "name",
+          "code": "NT201",
+          "suggested_type": "Literal[\"name\", \"python_requires\", \"version\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/pdm/resolver/providers.py",
+          "symbol": "pdm.resolver.providers.register_provider",
+          "target_name": "strategy",
+          "code": "NT201",
+          "suggested_type": "Literal[\"all\", \"eager\", \"reuse\", \"reuse-installed\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/pdm/utils.py",
+          "symbol": "pdm.utils.atomic_open_for_write",
+          "target_name": "encoding",
+          "code": "NT201",
+          "suggested_type": "Literal[\"utf-8\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/pdm/utils.py",
+          "symbol": "pdm.utils.deprecation_warning",
+          "target_name": "stacklevel",
+          "code": "NT201",
+          "suggested_type": "Literal[1, 2]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/pdm/utils.py",
+          "symbol": "pdm.utils.package_installed",
+          "target_name": "package_name",
+          "code": "NT201",
+          "suggested_type": "Literal[\"cookiecutter\", \"copier\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/pdm/installers/installers.py",
+          "symbol": "pdm.installers.installers.install",
+          "target_name": "additional_metadata",
+          "code": "NT202",
+          "suggested_type": "dict[str, bytes]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/pdm/project/core.py",
+          "symbol": "pdm.project.core.Project.get_best_matching_cpython_version",
+          "target_name": "use_minimum",
+          "code": "NT202",
+          "suggested_type": "bool",
+          "status": "accepted"
+        },
+        {
+          "file": "src/pdm/misc/sysconfig_patcher.py",
+          "symbol": "pdm.misc.sysconfig_patcher.WordReplace",
+          "target_name": "to",
+          "code": "NT203",
+          "suggested_type": "Literal[\"c++\", \"cc\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/pdm/misc/sysconfig_patcher.py",
+          "symbol": "pdm.misc.sysconfig_patcher.WordReplace",
+          "target_name": "word",
+          "code": "NT203",
+          "suggested_type": "Literal[\"clang\", \"clang++\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/pdm/termui.py",
+          "symbol": "pdm.termui.UI.echo",
+          "target_name": "message",
+          "code": "NT204",
+          "suggested_type": "str",
+          "status": "rejected"
+        },
+        {
+          "file": "src/pdm/models/candidates.py",
+          "symbol": "pdm.models.candidates._filter_none",
+          "target_name": "data",
+          "code": "NT206",
+          "suggested_type": "TypedDict({'archive_info': NotRequired[dict], 'commit_id': NotRequired[Any], 'dir_info': NotRequired[dict | dict[str, Any]], 'editable': NotRequired[Any], 'requested_revision': NotRequired[Any], 'subdirectory': NotRequired[Any], 'url': NotRequired[Any], 'vcs': NotRequired[Any], 'vcs_info': NotRequired[dict[str, Any]]})",
+          "status": "accepted"
+        }
+      ]
+    },
+    "mcp-python-sdk": {
+      "commit": "77001c9",
+      "findings": [
+        {
+          "file": "src/mcp/server/mcpserver/utilities/func_metadata.py",
+          "symbol": "mcp.server.mcpserver.utilities.func_metadata.StrictJsonSchema.emit_warning",
+          "target_name": "None",
+          "code": "NT112",
+          "suggested_type": "NoReturn",
+          "status": "accepted"
+        },
+        {
+          "file": "src/mcp/client/caching.py",
+          "symbol": "mcp.client.caching.ClientResponseCache.evict_method",
+          "target_name": "method",
+          "code": "NT201",
+          "suggested_type": "Literal[\"prompts/list\", \"resources/list\", \"resources/templates/list\", \"tools/list\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/mcp/client/client.py",
+          "symbol": "mcp.client.client.Client._cached_fetch",
+          "target_name": "method",
+          "code": "NT201",
+          "suggested_type": "Literal[\"prompts/list\", \"resources/list\", \"resources/templates/list\", \"tools/list\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/mcp/client/session.py",
+          "symbol": "mcp.client.session._input_required_unexpected",
+          "target_name": "method",
+          "code": "NT201",
+          "suggested_type": "Literal[\"call_tool\", \"get_prompt\", \"read_resource\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/mcp/server/_streamable_http_modern.py",
+          "symbol": "mcp.server._streamable_http_modern._SingleExchangeDispatchContext.notify",
+          "target_name": "method",
+          "code": "NT201",
+          "suggested_type": "Literal[\"notifications/message\", \"notifications/progress\"]",
+          "status": "rejected"
+        },
+        {
+          "file": "src/mcp/server/auth/middleware/bearer_auth.py",
+          "symbol": "mcp.server.auth.middleware.bearer_auth.RequireAuthMiddleware._send_auth_error",
+          "target_name": "error",
+          "code": "NT201",
+          "suggested_type": "Literal[\"insufficient_scope\", \"invalid_token\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/mcp/server/auth/middleware/bearer_auth.py",
+          "symbol": "mcp.server.auth.middleware.bearer_auth.RequireAuthMiddleware._send_auth_error",
+          "target_name": "status_code",
+          "code": "NT201",
+          "suggested_type": "Literal[401, 403]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/mcp/server/mcpserver/resolve.py",
+          "symbol": "mcp.server.mcpserver.resolve._ParamPlan.__init__",
+          "target_name": "kind",
+          "code": "NT201",
+          "suggested_type": "Literal[\"by_name\", \"context\", \"resolve\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/mcp/server/stdio.py",
+          "symbol": "mcp.server.stdio._claim_fd",
+          "target_name": "fd",
+          "code": "NT201",
+          "suggested_type": "Literal[0, 1]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/mcp/server/streamable_http_manager.py",
+          "symbol": "mcp.server.streamable_http_manager._error_response",
+          "target_name": "status_code",
+          "code": "NT201",
+          "suggested_type": "Literal[404, 503]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/mcp/shared/_httpx_utils.py",
+          "symbol": "mcp.shared._httpx_utils.request_within_origin",
+          "target_name": "method",
+          "code": "NT201",
+          "suggested_type": "Literal[\"DELETE\", \"GET\", \"POST\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/mcp/shared/jsonrpc_dispatcher.py",
+          "symbol": "mcp.shared.jsonrpc_dispatcher._JSONRPCDispatchContext.notify",
+          "target_name": "params",
+          "code": "NT202",
+          "suggested_type": "Mapping[str, Any]",
+          "status": "rejected"
+        },
+        {
+          "file": "src/mcp/server/mcpserver/resolve.py",
+          "symbol": "mcp.server.mcpserver.resolve._State",
+          "target_name": "v",
+          "code": "NT203",
+          "suggested_type": "Literal[3]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/mcp/shared/uri_template.py",
+          "symbol": "mcp.shared.uri_template._OperatorSpec",
+          "target_name": "ifemp",
+          "code": "NT203",
+          "suggested_type": "Literal[\"\", \"=\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/mcp/shared/uri_template.py",
+          "symbol": "mcp.shared.uri_template._OperatorSpec",
+          "target_name": "prefix",
+          "code": "NT203",
+          "suggested_type": "Literal[\"\", \"#\", \"&\", \".\", \"/\", \";\", \"?\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/mcp/shared/uri_template.py",
+          "symbol": "mcp.shared.uri_template._OperatorSpec",
+          "target_name": "separator",
+          "code": "NT203",
+          "suggested_type": "Literal[\"&\", \",\", \".\", \"/\", \";\"]",
+          "status": "accepted"
+        }
+      ]
+    },
+    "typer": {
+      "commit": "2517edd",
+      "findings": [
+        {
+          "file": "typer/core.py",
+          "symbol": "typer.core._TyperParameter.get_missing_message",
+          "target_name": "None",
+          "code": "NT102",
+          "suggested_type": "str",
+          "status": "accepted"
+        },
+        {
+          "file": "typer/_param_types.py",
+          "symbol": "typer._param_types.path_type_name",
+          "target_name": "None",
+          "code": "NT103",
+          "suggested_type": "Literal[\"dir\", \"file\", \"path\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "typer/completion.py",
+          "symbol": "typer.completion.shell_complete",
+          "target_name": "None",
+          "code": "NT103",
+          "suggested_type": "Literal[0, 1]",
+          "status": "accepted"
+        },
+        {
+          "file": "typer/_click/_compat.py",
+          "symbol": "typer._click._compat._is_compat_stream_attr",
+          "target_name": "attr",
+          "code": "NT201",
+          "suggested_type": "Literal[\"encoding\", \"errors\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "typer/main.py",
+          "symbol": "typer.main.Typer._info_val_str",
+          "target_name": "name",
+          "code": "NT201",
+          "suggested_type": "Literal[\"options_metavar\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "typer/rich_utils.py",
+          "symbol": "typer.rich_utils._make_rich_text",
+          "target_name": "style",
+          "code": "NT201",
+          "suggested_type": "Literal[\"\", \"dim\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "typer/testing.py",
+          "symbol": "typer.testing._NamedTextIOWrapper.__init__",
+          "target_name": "mode",
+          "code": "NT201",
+          "suggested_type": "Literal[\"r\", \"w\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "typer/testing.py",
+          "symbol": "typer.testing._NamedTextIOWrapper.__init__",
+          "target_name": "name",
+          "code": "NT201",
+          "suggested_type": "Literal[\"<stderr>\", \"<stdin>\", \"<stdout>\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "typer/_click/_compat.py",
+          "symbol": "typer._click._compat._NonClosingTextIOWrapper.__init__",
+          "target_name": "errors",
+          "code": "NT202",
+          "suggested_type": "str",
+          "status": "accepted"
+        }
+      ]
+    },
+    "pydantic": {
+      "commit": "6449f80",
+      "findings": [
+        {
+          "file": "pydantic/types.py",
+          "symbol": "pydantic.types._secret_display",
+          "target_name": "None",
+          "code": "NT103",
+          "suggested_type": "Literal[\"\", \"**********\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "pydantic/fields.py",
+          "symbol": "pydantic.fields.PrivateAttr",
+          "target_name": "None",
+          "code": "NT108",
+          "suggested_type": "ModelPrivateAttr",
+          "status": "rejected"
+        },
+        {
+          "file": "pydantic/_internal/_validators.py",
+          "symbol": "pydantic._internal._validators.pattern_bytes_validator",
+          "target_name": "input_value",
+          "code": "NT110",
+          "suggested_type": "bytes | re.Pattern | str",
+          "status": "accepted"
+        },
+        {
+          "file": "pydantic/_internal/_validators.py",
+          "symbol": "pydantic._internal._validators.pattern_either_validator",
+          "target_name": "input_value",
+          "code": "NT110",
+          "suggested_type": "bytes | re.Pattern | str",
+          "status": "accepted"
+        },
+        {
+          "file": "pydantic/_internal/_validators.py",
+          "symbol": "pydantic._internal._validators.pattern_str_validator",
+          "target_name": "input_value",
+          "code": "NT110",
+          "suggested_type": "bytes | re.Pattern | str",
+          "status": "accepted"
+        },
+        {
+          "file": "pydantic/json_schema.py",
+          "symbol": "pydantic.json_schema.GenerateJsonSchema._common_temporal_schema",
+          "target_name": "format",
+          "code": "NT201",
+          "suggested_type": "Literal[\"date\", \"date-time\", \"duration\", \"time\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "pydantic/json_schema.py",
+          "symbol": "pydantic.json_schema._repeat",
+          "target_name": "atom",
+          "code": "NT201",
+          "suggested_type": "Literal[\"[0-9]\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "pydantic/type_adapter.py",
+          "symbol": "pydantic.type_adapter._getattr_no_parents",
+          "target_name": "attribute",
+          "code": "NT201",
+          "suggested_type": "Literal[\"__pydantic_core_schema__\", \"__pydantic_serializer__\", \"__pydantic_validator__\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "pydantic/types.py",
+          "symbol": "pydantic.types._check_annotated_type",
+          "target_name": "expected_type",
+          "code": "NT201",
+          "suggested_type": "Literal[\"bytes\", \"date\", \"datetime\", \"str\", \"uuid\"]",
+          "status": "accepted"
+        }
+      ]
+    },
+    "textual": {
+      "commit": "5e5b7ef",
+      "findings": [
+        {
+          "file": "src/textual/validation.py",
+          "symbol": "textual.validation.Regex.describe_failure",
+          "target_name": "None",
+          "code": "NT102",
+          "suggested_type": "str",
+          "status": "accepted"
+        },
+        {
+          "file": "src/textual/validation.py",
+          "symbol": "textual.validation.URL.describe_failure",
+          "target_name": "None",
+          "code": "NT102",
+          "suggested_type": "str",
+          "status": "accepted"
+        },
+        {
+          "file": "src/textual/widgets/_log.py",
+          "symbol": "textual.widgets._log.Log.get_selection",
+          "target_name": "None",
+          "code": "NT102",
+          "suggested_type": "tuple[str, str]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/textual/widgets/_markdown.py",
+          "symbol": "textual.widgets._markdown.MarkdownBullet.get_selection",
+          "target_name": "None",
+          "code": "NT102",
+          "suggested_type": "tuple[str, str]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/textual/app.py",
+          "symbol": "textual.app._PrintCapture.fileno",
+          "target_name": "None",
+          "code": "NT103",
+          "suggested_type": "Literal[-1]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/textual/widget.py",
+          "symbol": "textual.widget.Widget._pseudo_classes_cache_key",
+          "target_name": "None",
+          "code": "NT106",
+          "suggested_type": "tuple[int, int, int]",
+          "status": "rejected"
+        },
+        {
+          "file": "src/textual/command.py",
+          "symbol": "textual.command.CommandPalette._action_command_list",
+          "target_name": "action",
+          "code": "NT201",
+          "suggested_type": "Literal[\"cursor_down\", \"select\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/textual/constants.py",
+          "symbol": "textual.constants._get_environ_bool",
+          "target_name": "name",
+          "code": "NT201",
+          "suggested_type": "Literal[\"BOOL\", \"TEXTUAL_DEBUG\", \"TEXTUAL_DISABLE_KITTY_KEY\", \"TEXTUAL_SHOW_RETURN\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/textual/constants.py",
+          "symbol": "textual.constants._get_environ_int",
+          "target_name": "default",
+          "code": "NT201",
+          "suggested_type": "Literal[-1, 1, 60, 66, 100, 500]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/textual/constants.py",
+          "symbol": "textual.constants._get_environ_int",
+          "target_name": "name",
+          "code": "NT201",
+          "suggested_type": "Literal[\"ESCDELAY\", \"FOO\", \"TEXTUAL_DIM_FACTOR\", \"TEXTUAL_FPS\", \"TEXTUAL_SCREENSHOT\", \"TEXTUAL_SLOW_THRESHOLD\", \"TEXTUAL_SMOOTH_SCROLL\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/textual/constants.py",
+          "symbol": "textual.constants._get_environ_port",
+          "target_name": "default",
+          "code": "NT201",
+          "suggested_type": "Literal[80, 8081]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/textual/constants.py",
+          "symbol": "textual.constants._get_environ_port",
+          "target_name": "name",
+          "code": "NT201",
+          "suggested_type": "Literal[\"PORT\", \"TEXTUAL_DEVTOOLS_PORT\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/textual/css/_styles_builder.py",
+          "symbol": "textual.css._styles_builder.StylesBuilder._process_border_edge",
+          "target_name": "edge",
+          "code": "NT201",
+          "suggested_type": "Literal[\"bottom\", \"left\", \"right\", \"top\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/textual/css/_styles_builder.py",
+          "symbol": "textual.css._styles_builder.StylesBuilder._process_enum_multiple",
+          "target_name": "count",
+          "code": "NT201",
+          "suggested_type": "Literal[2]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/textual/css/_styles_builder.py",
+          "symbol": "textual.css._styles_builder.StylesBuilder._process_outline",
+          "target_name": "edge",
+          "code": "NT201",
+          "suggested_type": "Literal[\"bottom\", \"left\", \"right\", \"top\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/textual/css/styles.py",
+          "symbol": "textual.css.styles.Styles._get_border_css_lines",
+          "target_name": "name",
+          "code": "NT201",
+          "suggested_type": "Literal[\"border\", \"outline\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/textual/screen.py",
+          "symbol": "textual.screen.Screen._move_focus",
+          "target_name": "direction",
+          "code": "NT201",
+          "suggested_type": "Literal[-1, 0, 1]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/textual/widgets/_tabs.py",
+          "symbol": "textual.widgets._tabs.Tabs._move_tab",
+          "target_name": "direction",
+          "code": "NT201",
+          "suggested_type": "Literal[-1, 1]",
+          "status": "accepted"
+        }
+      ]
+    },
+    "pytest": {
+      "commit": "6ee1cb9",
+      "findings": [
+        {
+          "file": "src/_pytest/legacypath.py",
+          "symbol": "_pytest.legacypath.Config__getini_unknown_type",
+          "target_name": "type",
+          "code": "NT101",
+          "suggested_type": "Literal[\"pathlist\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/config/findpaths.py",
+          "symbol": "_pytest.config.findpaths._load_pytest_ini",
+          "target_name": "None",
+          "code": "NT102",
+          "suggested_type": "ConfigDict",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/python.py",
+          "symbol": "_pytest.python.pytest_pyfunc_call",
+          "target_name": "None",
+          "code": "NT102",
+          "suggested_type": "object",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/reports.py",
+          "symbol": "_pytest.reports.CollectReport.location",
+          "target_name": "None",
+          "code": "NT102",
+          "suggested_type": "tuple[str, int | None, str]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/cacheprovider.py",
+          "symbol": "_pytest.cacheprovider.cacheshow",
+          "target_name": "None",
+          "code": "NT103",
+          "suggested_type": "Literal[0]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/fixtures.py",
+          "symbol": "_pytest.fixtures.pytest_cmdline_main",
+          "target_name": "None",
+          "code": "NT105",
+          "suggested_type": "int | None",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/mark/__init__.py",
+          "symbol": "_pytest.mark.pytest_cmdline_main",
+          "target_name": "None",
+          "code": "NT105",
+          "suggested_type": "int | None",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/pytester.py",
+          "symbol": "_pytest.pytester.Pytester._getpytestargs",
+          "target_name": "None",
+          "code": "NT106",
+          "suggested_type": "tuple[str, str]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/capture.py",
+          "symbol": "_pytest.capture.DontReadFromInput.flush",
+          "target_name": "None",
+          "code": "NT112",
+          "suggested_type": "NoReturn",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/capture.py",
+          "symbol": "_pytest.capture.DontReadFromInput.writelines",
+          "target_name": "None",
+          "code": "NT112",
+          "suggested_type": "NoReturn",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/mark/structures.py",
+          "symbol": "_pytest.mark.structures.NodeKeywords.__delitem__",
+          "target_name": "None",
+          "code": "NT112",
+          "suggested_type": "NoReturn",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/python.py",
+          "symbol": "_pytest.python.FunctionDefinition.runtest",
+          "target_name": "None",
+          "code": "NT112",
+          "suggested_type": "NoReturn",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/_py/path.py",
+          "symbol": "_pytest._py.path.LocalPath._getbyspec",
+          "target_name": "spec",
+          "code": "NT201",
+          "suggested_type": "Literal[\"basename\", \"dirname\", \"drive,dirname,basename,purebasename,ext\", \"ext\", \"purebasename\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/assertion/_compare_set.py",
+          "symbol": "_pytest.assertion._compare_set._set_one_sided_diff",
+          "target_name": "posn",
+          "code": "NT201",
+          "suggested_type": "Literal[\"left\", \"right\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/capture.py",
+          "symbol": "_pytest.capture.CaptureManager.item_capture",
+          "target_name": "when",
+          "code": "NT201",
+          "suggested_type": "Literal[\"call\", \"setup\", \"teardown\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/capture.py",
+          "symbol": "_pytest.capture.FDCaptureBase._assert_state",
+          "target_name": "op",
+          "code": "NT201",
+          "suggested_type": "Literal[\"done\", \"resume\", \"snap\", \"start\", \"suspend\", \"writeorg\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/capture.py",
+          "symbol": "_pytest.capture.SysCaptureBase._assert_state",
+          "target_name": "op",
+          "code": "NT201",
+          "suggested_type": "Literal[\"done\", \"resume\", \"snap\", \"start\", \"suspend\", \"writeorg\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/config/__init__.py",
+          "symbol": "_pytest.config.Config._getconftest_pathlist",
+          "target_name": "name",
+          "code": "NT201",
+          "suggested_type": "Literal[\"collect_ignore\", \"collect_ignore_glob\", \"mylist\", \"notexist\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/config/__init__.py",
+          "symbol": "_pytest.config.Config.addinivalue_line",
+          "target_name": "name",
+          "code": "NT201",
+          "suggested_type": "Literal[\"markers\", \"xy\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/config/__init__.py",
+          "symbol": "_pytest.config.Config.getvalue",
+          "target_name": "name",
+          "code": "NT201",
+          "suggested_type": "Literal[\"doctest_continue_on_failure\", \"lsof\", \"trace\", \"usepdb\"]",
+          "status": "rejected"
+        },
+        {
+          "file": "src/_pytest/config/__init__.py",
+          "symbol": "_pytest.config.Config.issue_config_time_warning",
+          "target_name": "stacklevel",
+          "code": "NT201",
+          "suggested_type": "Literal[2, 3]",
+          "status": "rejected"
+        },
+        {
+          "file": "src/_pytest/config/__init__.py",
+          "symbol": "_pytest.config._get_legacy_hook_marks",
+          "target_name": "hook_type",
+          "code": "NT201",
+          "suggested_type": "Literal[\"impl\", \"spec\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/config/argparsing.py",
+          "symbol": "_pytest.config.argparsing.Parser.getgroup",
+          "target_name": "name",
+          "code": "NT201",
+          "suggested_type": "Literal[\"collect\", \"debugconfig\", \"general\", \"logging\", \"pytest-warnings\", \"terminal reporting\"]",
+          "status": "rejected"
+        },
+        {
+          "file": "src/_pytest/junitxml.py",
+          "symbol": "_pytest.junitxml._NodeReporter._add_simple",
+          "target_name": "tag",
+          "code": "NT201",
+          "suggested_type": "Literal[\"error\", \"failure\", \"skipped\"]",
+          "status": "rejected"
+        },
+        {
+          "file": "src/_pytest/junitxml.py",
+          "symbol": "_pytest.junitxml._NodeReporter._prepare_content",
+          "target_name": "header",
+          "code": "NT201",
+          "suggested_type": "Literal[\" Captured Err \", \" Captured Log \", \" Captured Out \"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/junitxml.py",
+          "symbol": "_pytest.junitxml._NodeReporter._write_content",
+          "target_name": "jheader",
+          "code": "NT201",
+          "suggested_type": "Literal[\"system-err\", \"system-out\"]",
+          "status": "rejected"
+        },
+        {
+          "file": "src/_pytest/junitxml.py",
+          "symbol": "_pytest.junitxml._check_record_param_type",
+          "target_name": "param",
+          "code": "NT201",
+          "suggested_type": "Literal[\"name\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/junitxml.py",
+          "symbol": "_pytest.junitxml._warn_incompatibility_with_xunit2",
+          "target_name": "fixture_name",
+          "code": "NT201",
+          "suggested_type": "Literal[\"record_property\", \"record_xml_attribute\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/logging.py",
+          "symbol": "_pytest.logging.LoggingPlugin._runtest_for",
+          "target_name": "when",
+          "code": "NT201",
+          "suggested_type": "Literal[\"call\", \"setup\", \"teardown\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/pytester.py",
+          "symbol": "_pytest.pytester.HookRecorder.assertoutcome",
+          "target_name": "skipped",
+          "code": "NT201",
+          "suggested_type": "Literal[0, 1, 2, 3]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/pytester.py",
+          "symbol": "_pytest.pytester.LineMatcher._match_lines",
+          "target_name": "match_nickname",
+          "code": "NT201",
+          "suggested_type": "Literal[\"fnmatch\", \"re.match\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/pytester.py",
+          "symbol": "_pytest.pytester.LineMatcher._no_match_line",
+          "target_name": "match_nickname",
+          "code": "NT201",
+          "suggested_type": "Literal[\"fnmatch\", \"re.match\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/pytester.py",
+          "symbol": "_pytest.pytester.Pytester.collect_by_name",
+          "target_name": "name",
+          "code": "NT201",
+          "suggested_type": "Literal[\"TestClass\", \"doesnotexist\", \"test_fail\", \"test_foo\", \"test_pass\"]",
+          "status": "rejected"
+        },
+        {
+          "file": "src/_pytest/pytester.py",
+          "symbol": "_pytest.pytester.RunResult.assert_outcomes",
+          "target_name": "errors",
+          "code": "NT201",
+          "suggested_type": "Literal[0, 1, 2]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/reports.py",
+          "symbol": "_pytest.reports.BaseReport.get_sections",
+          "target_name": "prefix",
+          "code": "NT201",
+          "suggested_type": "Literal[\"Captured log\", \"Captured stderr\", \"Captured stdout\"]",
+          "status": "rejected"
+        },
+        {
+          "file": "src/_pytest/setuponly.py",
+          "symbol": "_pytest.setuponly._show_fixture_action",
+          "target_name": "msg",
+          "code": "NT201",
+          "suggested_type": "Literal[\"SETUP\", \"TEARDOWN\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/terminal.py",
+          "symbol": "_pytest.terminal.TerminalReporter.summary_failures_combined",
+          "target_name": "sep_title",
+          "code": "NT201",
+          "suggested_type": "Literal[\"FAILURES\", \"XFAILURES\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/terminal.py",
+          "symbol": "_pytest.terminal.TerminalReporter.summary_failures_combined",
+          "target_name": "which_reports",
+          "code": "NT201",
+          "suggested_type": "Literal[\"failed\", \"xfailed\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/terminal.py",
+          "symbol": "_pytest.terminal.TerminalReporter.summary_passes_combined",
+          "target_name": "needed_opt",
+          "code": "NT201",
+          "suggested_type": "Literal[\"P\", \"X\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/terminal.py",
+          "symbol": "_pytest.terminal.TerminalReporter.summary_passes_combined",
+          "target_name": "sep_title",
+          "code": "NT201",
+          "suggested_type": "Literal[\"PASSES\", \"XPASSES\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/terminal.py",
+          "symbol": "_pytest.terminal.TerminalReporter.summary_passes_combined",
+          "target_name": "which_reports",
+          "code": "NT201",
+          "suggested_type": "Literal[\"passed\", \"xpassed\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/terminal.py",
+          "symbol": "_pytest.terminal.TerminalReporter.write_fspath_result",
+          "target_name": "res",
+          "code": "NT201",
+          "suggested_type": "Literal[\"\", \".\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/terminal.py",
+          "symbol": "_pytest.terminal._format_trimmed",
+          "target_name": "format",
+          "code": "NT201",
+          "suggested_type": "Literal[\" ({})\", \" ({}) \", \" - {}\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/_code/code.py",
+          "symbol": "_pytest._code.code.ExceptionInfoFormatter.get_highlight_arrows_for_line",
+          "target_name": "lineno",
+          "code": "NT202",
+          "suggested_type": "int",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/fixtures.py",
+          "symbol": "_pytest.fixtures.FixtureDef.__init__",
+          "target_name": "scope",
+          "code": "NT202",
+          "suggested_type": "Scope | ScopeName | Callable[[str, Config], ScopeName]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/mark/structures.py",
+          "symbol": "_pytest.mark.structures.ParameterSet",
+          "target_name": "id",
+          "code": "NT203",
+          "suggested_type": "str | _HiddenParam",
+          "status": "rejected"
+        },
+        {
+          "file": "src/_pytest/pytester.py",
+          "symbol": "_pytest.pytester.Pytester.mkpydir",
+          "target_name": "name",
+          "code": "NT204",
+          "suggested_type": "str",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/runner.py",
+          "symbol": "_pytest.runner.CallInfo.from_call",
+          "target_name": "reraise",
+          "code": "NT204",
+          "suggested_type": "tuple[type[BaseException], ...] | None",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/assertion/compare_text.py",
+          "symbol": "_pytest.assertion.compare_text._cap_ndiff_input",
+          "target_name": "keepends",
+          "code": "NT205",
+          "suggested_type": "Literal[True]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/pytester.py",
+          "symbol": "_pytest.pytester.Pytester.getmodulecol",
+          "target_name": "withinit",
+          "code": "NT205",
+          "suggested_type": "Literal[False]",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/tmpdir.py",
+          "symbol": "_pytest.tmpdir.TempPathFactory.mktemp",
+          "target_name": "numbered",
+          "code": "NT205",
+          "suggested_type": "Literal[True]",
+          "status": "rejected"
+        },
+        {
+          "file": "src/_pytest/_io/pprint.py",
+          "symbol": "_pytest._io.pprint.PrettyPrinter._pprint_bytes",
+          "target_name": "object",
+          "code": "NT207",
+          "suggested_type": "bytes",
+          "status": "accepted"
+        },
+        {
+          "file": "src/_pytest/compat.py",
+          "symbol": "_pytest.compat.safe_getattr",
+          "target_name": "default",
+          "code": "NT207",
+          "suggested_type": "bool | str | None",
+          "status": "accepted"
+        }
+      ]
+    },
+    "libcst": {
+      "commit": "d9a2558",
+      "findings": [
+        {
+          "file": "libcst/_parser/entrypoints.py",
+          "symbol": "libcst._parser.entrypoints._parse",
+          "target_name": "entrypoint",
+          "code": "NT101",
+          "suggested_type": "Literal[\"expression_input\", \"file_input\", \"stmt_input\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/metadata/expression_context_provider.py",
+          "symbol": "libcst.metadata.expression_context_provider.ExpressionContextVisitor.visit_AsName",
+          "target_name": "None",
+          "code": "NT102",
+          "suggested_type": "bool",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/metadata/expression_context_provider.py",
+          "symbol": "libcst.metadata.expression_context_provider.ExpressionContextVisitor.visit_ClassDef",
+          "target_name": "None",
+          "code": "NT102",
+          "suggested_type": "bool",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/metadata/expression_context_provider.py",
+          "symbol": "libcst.metadata.expression_context_provider.ExpressionContextVisitor.visit_FunctionDef",
+          "target_name": "None",
+          "code": "NT102",
+          "suggested_type": "bool",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/metadata/expression_context_provider.py",
+          "symbol": "libcst.metadata.expression_context_provider.ExpressionContextVisitor.visit_Param",
+          "target_name": "None",
+          "code": "NT102",
+          "suggested_type": "bool",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/metadata/file_path_provider.py",
+          "symbol": "libcst.metadata.file_path_provider.FilePathProvider.visit_Module",
+          "target_name": "None",
+          "code": "NT102",
+          "suggested_type": "bool",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/metadata/scope_provider.py",
+          "symbol": "libcst.metadata.scope_provider.ScopeVisitor.visit_Attribute",
+          "target_name": "None",
+          "code": "NT102",
+          "suggested_type": "bool",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/metadata/scope_provider.py",
+          "symbol": "libcst.metadata.scope_provider.ScopeVisitor.visit_Call",
+          "target_name": "None",
+          "code": "NT102",
+          "suggested_type": "bool",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/metadata/scope_provider.py",
+          "symbol": "libcst.metadata.scope_provider.ScopeVisitor.visit_ClassDef",
+          "target_name": "None",
+          "code": "NT102",
+          "suggested_type": "bool",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/metadata/scope_provider.py",
+          "symbol": "libcst.metadata.scope_provider.ScopeVisitor.visit_ConcatenatedString",
+          "target_name": "None",
+          "code": "NT102",
+          "suggested_type": "bool",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/metadata/scope_provider.py",
+          "symbol": "libcst.metadata.scope_provider.ScopeVisitor.visit_For",
+          "target_name": "None",
+          "code": "NT102",
+          "suggested_type": "bool",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/metadata/scope_provider.py",
+          "symbol": "libcst.metadata.scope_provider.ScopeVisitor.visit_FunctionDef",
+          "target_name": "None",
+          "code": "NT102",
+          "suggested_type": "bool",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/metadata/scope_provider.py",
+          "symbol": "libcst.metadata.scope_provider.ScopeVisitor.visit_Global",
+          "target_name": "None",
+          "code": "NT102",
+          "suggested_type": "bool",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/metadata/scope_provider.py",
+          "symbol": "libcst.metadata.scope_provider.ScopeVisitor.visit_Lambda",
+          "target_name": "None",
+          "code": "NT102",
+          "suggested_type": "bool",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/metadata/scope_provider.py",
+          "symbol": "libcst.metadata.scope_provider.ScopeVisitor.visit_Nonlocal",
+          "target_name": "None",
+          "code": "NT102",
+          "suggested_type": "bool",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/metadata/scope_provider.py",
+          "symbol": "libcst.metadata.scope_provider.ScopeVisitor.visit_Param",
+          "target_name": "None",
+          "code": "NT102",
+          "suggested_type": "bool",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/metadata/scope_provider.py",
+          "symbol": "libcst.metadata.scope_provider.ScopeVisitor.visit_ParamSpec",
+          "target_name": "None",
+          "code": "NT102",
+          "suggested_type": "bool",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/metadata/scope_provider.py",
+          "symbol": "libcst.metadata.scope_provider.ScopeVisitor.visit_SimpleString",
+          "target_name": "None",
+          "code": "NT102",
+          "suggested_type": "bool",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/metadata/scope_provider.py",
+          "symbol": "libcst.metadata.scope_provider.ScopeVisitor.visit_Subscript",
+          "target_name": "None",
+          "code": "NT102",
+          "suggested_type": "bool",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/metadata/scope_provider.py",
+          "symbol": "libcst.metadata.scope_provider.ScopeVisitor.visit_TypeAlias",
+          "target_name": "None",
+          "code": "NT102",
+          "suggested_type": "bool",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/metadata/scope_provider.py",
+          "symbol": "libcst.metadata.scope_provider.ScopeVisitor.visit_TypeVar",
+          "target_name": "None",
+          "code": "NT102",
+          "suggested_type": "bool",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/metadata/scope_provider.py",
+          "symbol": "libcst.metadata.scope_provider.ScopeVisitor.visit_TypeVarTuple",
+          "target_name": "None",
+          "code": "NT102",
+          "suggested_type": "bool",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/codegen/generate.py",
+          "symbol": "libcst.codegen.generate.main",
+          "target_name": "None",
+          "code": "NT103",
+          "suggested_type": "Literal[0, 1]",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/tool.py",
+          "symbol": "libcst.tool._codemod_impl",
+          "target_name": "None",
+          "code": "NT103",
+          "suggested_type": "Literal[0, 1, 2]",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/tool.py",
+          "symbol": "libcst.tool._initialize_impl",
+          "target_name": "None",
+          "code": "NT103",
+          "suggested_type": "Literal[0]",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/tool.py",
+          "symbol": "libcst.tool._list_impl",
+          "target_name": "None",
+          "code": "NT103",
+          "suggested_type": "Literal[0]",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/tool.py",
+          "symbol": "libcst.tool._print_tree_impl",
+          "target_name": "None",
+          "code": "NT103",
+          "suggested_type": "Literal[0]",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/codemod/commands/convert_format_to_fstring.py",
+          "symbol": "libcst.codemod.commands.convert_format_to_fstring.SwitchStringQuotesTransformer",
+          "target_name": "replace_quote",
+          "code": "NT104",
+          "suggested_type": "Literal[\"\\\"\", \"'\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/_parser/conversions/terminals.py",
+          "symbol": "libcst._parser.conversions.terminals.convert_ASYNC",
+          "target_name": "None",
+          "code": "NT108",
+          "suggested_type": "Token",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/_parser/conversions/terminals.py",
+          "symbol": "libcst._parser.conversions.terminals.convert_AWAIT",
+          "target_name": "None",
+          "code": "NT108",
+          "suggested_type": "Token",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/_parser/conversions/terminals.py",
+          "symbol": "libcst._parser.conversions.terminals.convert_DEDENT",
+          "target_name": "None",
+          "code": "NT108",
+          "suggested_type": "Token",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/_parser/conversions/terminals.py",
+          "symbol": "libcst._parser.conversions.terminals.convert_FSTRING_END",
+          "target_name": "None",
+          "code": "NT108",
+          "suggested_type": "Token",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/_parser/conversions/terminals.py",
+          "symbol": "libcst._parser.conversions.terminals.convert_FSTRING_START",
+          "target_name": "None",
+          "code": "NT108",
+          "suggested_type": "Token",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/_parser/conversions/terminals.py",
+          "symbol": "libcst._parser.conversions.terminals.convert_FSTRING_STRING",
+          "target_name": "None",
+          "code": "NT108",
+          "suggested_type": "Token",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/_parser/conversions/terminals.py",
+          "symbol": "libcst._parser.conversions.terminals.convert_INDENT",
+          "target_name": "None",
+          "code": "NT108",
+          "suggested_type": "Token",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/_parser/conversions/terminals.py",
+          "symbol": "libcst._parser.conversions.terminals.convert_NAME",
+          "target_name": "None",
+          "code": "NT108",
+          "suggested_type": "Token",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/_parser/conversions/terminals.py",
+          "symbol": "libcst._parser.conversions.terminals.convert_NUMBER",
+          "target_name": "None",
+          "code": "NT108",
+          "suggested_type": "Token",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/_parser/conversions/terminals.py",
+          "symbol": "libcst._parser.conversions.terminals.convert_OP",
+          "target_name": "None",
+          "code": "NT108",
+          "suggested_type": "Token",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/tool.py",
+          "symbol": "libcst.tool._default_config",
+          "target_name": "None",
+          "code": "NT109",
+          "suggested_type": "TypedDict({'blacklist_patterns': list, 'formatter': list[str], 'generated_code_marker': str, 'modules': list[str], 'repo_root': str})",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/_parser/parso/pgen2/grammar_parser.py",
+          "symbol": "libcst._parser.parso.pgen2.grammar_parser.GrammarParser._raise_error",
+          "target_name": "None",
+          "code": "NT112",
+          "suggested_type": "NoReturn",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/_nodes/expression.py",
+          "symbol": "libcst._nodes.expression.Parameters._validate_stars_sequence",
+          "target_name": "section",
+          "code": "NT201",
+          "suggested_type": "Literal[\"kwonly_params\", \"params\", \"posonly_params\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/codegen/gen_matcher_classes.py",
+          "symbol": "libcst.codegen.gen_matcher_classes._add_generic",
+          "target_name": "name",
+          "code": "NT201",
+          "suggested_type": "Literal[\"AllOf\", \"AtLeastN\", \"AtMostN\", \"OneOf\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/matchers/_visitors.py",
+          "symbol": "libcst.matchers._visitors._assert_not_concrete",
+          "target_name": "decorator_name",
+          "code": "NT201",
+          "suggested_type": "Literal[\"leave\", \"visit\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/matchers/_visitors.py",
+          "symbol": "libcst.matchers._visitors._check_types",
+          "target_name": "decorator_name",
+          "code": "NT201",
+          "suggested_type": "Literal[\"leave\", \"visit\"]",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/matchers/_visitors.py",
+          "symbol": "libcst.matchers._visitors._check_types",
+          "target_name": "expected_param_count",
+          "code": "NT201",
+          "suggested_type": "Literal[1, 2]",
+          "status": "accepted"
+        },
+        {
+          "file": "libcst/matchers/_matcher_base.py",
+          "symbol": "libcst.matchers._matcher_base._find_or_extract_all",
+          "target_name": "matcher",
+          "code": "NT204",
+          "suggested_type": "BaseMatcherNode | MatchIfTrue[libcst.CSTNode] | _BaseMetadataMatcher",
+          "status": "accepted"
+        }
+      ]
+    }
+  }
+}

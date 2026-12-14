@@ -22,6 +22,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from corpus_baseline import build_baseline, compare_to_baseline, format_diff
+
 from py_type_narrower import __version__
 from py_type_narrower.registry import RULES
 
@@ -31,6 +33,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_MANIFEST = Path(__file__).resolve().parent / "corpus.toml"
 DEFAULT_CORPUS_DIR = REPO_ROOT / ".corpus"
 RULE_ORDER = tuple(str(code) for code in RULES)
+_SHA_LEN = 40
 
 
 @dataclass(frozen=True)
@@ -69,6 +72,8 @@ class SweepOptions:
     max_per_rule: int
     compare: Path | None
     scaffold_typeddict: bool = False
+    baseline: Path | None = None
+    write_baseline: Path | None = None
 
 
 @dataclass
@@ -164,7 +169,22 @@ def main(argv: list[str] | None = None) -> int:
             shutil.rmtree(repo_dir, ignore_errors=True)
         logger.info("Cleaned %d cached clone(s).", len(cloned_dirs))
 
-    return 0
+    return _apply_baseline(opts, payload)
+
+
+def _apply_baseline(opts: SweepOptions, payload: dict[str, Any]) -> int:
+    """Write and/or check the per-rule baseline; return 1 when the run drifted from it."""
+    if opts.write_baseline is not None:
+        baseline_doc = build_baseline(payload)
+        opts.write_baseline.write_text(json.dumps(baseline_doc, indent=2) + "\n", encoding="utf-8")
+        logger.info("Saved baseline: %s", opts.write_baseline)
+    if opts.baseline is None:
+        return 0
+    diff = compare_to_baseline(json.loads(opts.baseline.read_text(encoding="utf-8")), payload)
+    logger.info("=== Baseline check vs %s ===", opts.baseline)
+    for line in format_diff(diff):
+        logger.info("%s", line)
+    return 1 if diff.has_drift else 0
 
 
 def _parse_args(argv: list[str] | None) -> SweepOptions:
@@ -242,7 +262,7 @@ def _parse_args(argv: list[str] | None) -> SweepOptions:
     parser.add_argument(
         "--update",
         action="store_true",
-        help="Fetch and reset cached clones to latest remote commit before running",
+        help="Fetch and reset cached clones to the manifest ref (or latest default branch)",
     )
     parser.add_argument(
         "--clean",
@@ -266,6 +286,18 @@ def _parse_args(argv: list[str] | None) -> SweepOptions:
         action="store_true",
         help="Pass --scaffold-typeddict to py-type-narrower check",
     )
+    parser.add_argument(
+        "--baseline",
+        type=Path,
+        default=None,
+        help="Diff per-rule outcomes against a baseline JSON; exit 1 on drift",
+    )
+    parser.add_argument(
+        "--write-baseline",
+        type=Path,
+        default=None,
+        help="Write this run's per-rule baseline JSON (e.g. scripts/corpus_baseline.json)",
+    )
 
     args = parser.parse_args(argv)
     repos = tuple(r.strip() for r in args.repos.split(",") if r.strip()) if args.repos else ()
@@ -288,6 +320,8 @@ def _parse_args(argv: list[str] | None) -> SweepOptions:
         max_per_rule=args.max_per_rule,
         compare=args.compare,
         scaffold_typeddict=args.scaffold_typeddict,
+        baseline=args.baseline,
+        write_baseline=args.write_baseline,
     )
 
 
@@ -445,35 +479,46 @@ def _ensure_repo_checkout(
 
     dest = repos_cache_dir / spec.name
     if not dest.exists():
-        cmd = [git_exe, "clone", "--depth", "1"]
-        if spec.ref is not None:
-            cmd.extend(["--branch", spec.ref])
-        cmd.extend([spec.url, str(dest)])
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)  # noqa: S603
-        if proc.returncode != 0:
-            msg = f"git clone failed: {proc.stderr.strip()}"
-            raise RuntimeError(msg)
+        if spec.ref is None:
+            _run_git([git_exe, "clone", "--depth", "1", spec.url, str(dest)], None, "clone")
+            return dest
+        dest.mkdir(parents=True)
+        _run_git([git_exe, "init", "--quiet"], dest, "init")
+        _run_git([git_exe, "remote", "add", "origin", spec.url], dest, "remote add")
+        _fetch_and_reset(dest, git_exe, spec.ref)
         return dest
 
-    if update:
-        fetch_cmd = [git_exe, "fetch", "--depth", "1", "origin"]
-        if spec.ref is not None:
-            fetch_cmd.append(spec.ref)
-        proc = subprocess.run(fetch_cmd, cwd=dest, capture_output=True, text=True, check=False)  # noqa: S603
-        if proc.returncode != 0:
-            msg = f"git fetch failed: {proc.stderr.strip()}"
-            raise RuntimeError(msg)
-        reset = subprocess.run(  # noqa: S603
-            [git_exe, "reset", "--hard", "FETCH_HEAD"],
-            cwd=dest,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if reset.returncode != 0:
-            msg = f"git reset failed: {reset.stderr.strip()}"
-            raise RuntimeError(msg)
+    if update or (
+        spec.ref is not None and _is_sha(spec.ref) and _git_head(dest, git_exe) != spec.ref
+    ):
+        _fetch_and_reset(dest, git_exe, spec.ref)
     return dest
+
+
+def _fetch_and_reset(dest: Path, git_exe: str, ref: str | None) -> None:
+    """Shallow-fetch `ref` (branch, tag or commit SHA; default branch if None) and check it out."""
+    fetch_cmd = [git_exe, "fetch", "--depth", "1", "origin"]
+    if ref is not None:
+        fetch_cmd.append(ref)
+    _run_git(fetch_cmd, dest, "fetch")
+    _run_git([git_exe, "reset", "--hard", "--quiet", "FETCH_HEAD"], dest, "reset")
+
+
+def _run_git(cmd: list[str], cwd: Path | None, what: str) -> str:
+    """Run a git command, raising `RuntimeError` with stderr on failure."""
+    proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)  # noqa: S603
+    if proc.returncode != 0:
+        msg = f"git {what} failed: {proc.stderr.strip()}"
+        raise RuntimeError(msg)
+    return proc.stdout.strip()
+
+
+def _is_sha(ref: str) -> bool:
+    return len(ref) == _SHA_LEN and all(c in "0123456789abcdef" for c in ref)
+
+
+def _git_head(repo_dir: Path, git_exe: str) -> str:
+    return _run_git([git_exe, "rev-parse", "HEAD"], repo_dir, "rev-parse")
 
 
 def _git_short_sha(repo_dir: Path, git_exe: str) -> str:

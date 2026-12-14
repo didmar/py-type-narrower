@@ -84,12 +84,14 @@ extend-ignore-names = ["visit_*", "leave_*"]
 
 [tool.ty.environment]
 python-version = "3.11"
+extra-paths = ["scripts"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["py_type_narrower"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["scripts"]
 addopts = "--cov=py_type_narrower --cov-report=term-missing"
 
 [build-system]

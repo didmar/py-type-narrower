@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Added
+- SARIF output lists every rule in `tool.driver.rules` (description, tier, fix safety), so code-scanning UIs can explain rule IDs.
+
+### Internal
+- `registry.py` is the single source of rule metadata; the README rules table is generated from it (`scripts/sync_readme.py`).
+- Corpus repos are pinned to commit SHAs, and `scripts/corpus_baseline.json` records per-rule verifier outcomes; `scripts/run_corpus.py --baseline` reports drift (`--write-baseline` refreshes it).
+
 ## [0.2.0] - 2026-12-14
 
 ### Added
