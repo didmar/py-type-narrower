@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented in this file.
 
-## [0.2.0] - Unreleased
+## [0.2.0] - 2026-12-14
 
 ### Added
 - `NT110`: narrow `Any`/`object` parameters that are exhaustively type-guarded (`isinstance` + raise, or `match` class patterns + raise).
