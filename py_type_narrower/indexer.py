@@ -929,7 +929,7 @@ def _has_narrowable_return_annotation(
     return_optional_inner: str | None,
     return_union_members: tuple[str, ...] | None,
 ) -> bool:
-    """Return True if any return-narrowing rule (NT102-NT109) could apply to this annotation."""
+    """Return True if any return-narrowing rule (NT102-NT109, NT111, NT112) could apply to this annotation."""
     if return_annotation_str is None:
         return False
     if (
