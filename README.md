@@ -93,6 +93,7 @@ Other options:
 
 Rules are split into two tiers: **Tier 1 (Local)** rules prove narrower types from a function or class body alone and are safe to auto-fix; **Tier 2 (Codebase)** rules infer narrower types from call sites across the project and require `--unsafe-fixes`.
 
+<!-- rules-table:start (generated from py_type_narrower/registry.py by scripts/sync_readme.py) -->
 | Code | Tier | Description | Auto-fix |
 | :--- | :---: | :--- | :---: |
 | `NT101` | 1 (Local) | Parameter typed `str`/`int` is exhaustively guarded to literals in the function body (`if/elif/else raise`, negative guard + raise, `match`, constant dict subscript, or `StrEnum`/`IntEnum` coercion) | Safe |
@@ -116,6 +117,7 @@ Rules are split into two tiers: **Tier 1 (Local)** rules prove narrower types fr
 | `NT207` | 2 (Codebase) | Call-site `Any` or `object` parameter or structured model field only receives concrete visible type(s) across callers | Unsafe |
 
 *\* `NT109` and `NT206` auto-fix directly when matching an existing `TypedDict` or `dict[Literal[...], V]`; generating a new `TypedDict` is advisory unless `--scaffold-typeddict` is passed.*
+<!-- rules-table:end -->
 
 To preserve Liskov substitution and runtime contracts, narrowing automatically skips:
 - `@no_type_check` code

@@ -18,29 +18,27 @@ class Tier(IntEnum):
 
 
 class RuleCode(StrEnum):
-    """Identifiers for type-narrowing rules."""
+    """Identifiers for type-narrowing rules (descriptions live in `registry.RULES`)."""
 
-    NT101 = "NT101"  # Tier 1: Guarded str/int parameter -> Literal[...]
-    NT102 = "NT102"  # Tier 1: Return T | None -> T when None is never returned
-    NT103 = "NT103"  # Tier 1: Return str/int -> Literal[...] when all returns are literals
-    NT104 = "NT104"  # Tier 1: Always-initialized class attribute T | None -> T
-    NT105 = "NT105"  # Tier 1: Return union A | B | C has unused branch(es)
-    NT106 = "NT106"  # Tier 1: Variadic tuple[T, ...] return -> fixed-length tuple[T1, T2]
-    NT107 = "NT107"  # Tier 1: Container/generator element T | None never contains/yields None
-    NT108 = "NT108"  # Tier 1: Any / object return narrowed to concrete observed return type(s)
-    NT109 = "NT109"  # Tier 1: Structured dict return -> TypedDict or dict[Literal[...], V]
-    NT110 = "NT110"  # Tier 1: isinstance/match-guarded Any/object parameter -> T1 | T2
-    NT111 = (
-        "NT111"  # Tier 1: Container/generator return with Any/object element -> concrete type(s)
-    )
-    NT112 = "NT112"  # Tier 1: Unconditionally raising function -> NoReturn
-    NT201 = "NT201"  # Tier 2: Call-site str/int parameter -> Literal[...]
-    NT202 = "NT202"  # Tier 2: Call-site T | None parameter -> T
-    NT203 = "NT203"  # Tier 2: Dataclass / NamedTuple field narrowing across call sites
-    NT204 = "NT204"  # Tier 2: Call-site union parameter A | B | C has unused branch(es)
-    NT205 = "NT205"  # Tier 2: Constant bool parameter -> Literal[True] / Literal[False]
-    NT206 = "NT206"  # Tier 2: Call-site structured dict param -> TypedDict or dict[Literal[...], V]
-    NT207 = "NT207"  # Tier 2: Call-site Any / object parameter or field -> concrete type(s)
+    NT101 = "NT101"
+    NT102 = "NT102"
+    NT103 = "NT103"
+    NT104 = "NT104"
+    NT105 = "NT105"
+    NT106 = "NT106"
+    NT107 = "NT107"
+    NT108 = "NT108"
+    NT109 = "NT109"
+    NT110 = "NT110"
+    NT111 = "NT111"
+    NT112 = "NT112"
+    NT201 = "NT201"
+    NT202 = "NT202"
+    NT203 = "NT203"
+    NT204 = "NT204"
+    NT205 = "NT205"
+    NT206 = "NT206"
+    NT207 = "NT207"
 
     @property
     def tier(self) -> Tier:

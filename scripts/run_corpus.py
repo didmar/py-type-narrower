@@ -23,33 +23,14 @@ from pathlib import Path
 from typing import Any
 
 from py_type_narrower import __version__
+from py_type_narrower.registry import RULES
 
 logger = logging.getLogger("run_corpus")
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_MANIFEST = Path(__file__).resolve().parent / "corpus.toml"
 DEFAULT_CORPUS_DIR = REPO_ROOT / ".corpus"
-RULE_ORDER = (
-    "NT101",
-    "NT102",
-    "NT103",
-    "NT104",
-    "NT105",
-    "NT106",
-    "NT107",
-    "NT108",
-    "NT109",
-    "NT110",
-    "NT111",
-    "NT112",
-    "NT201",
-    "NT202",
-    "NT203",
-    "NT204",
-    "NT205",
-    "NT206",
-    "NT207",
-)
+RULE_ORDER = tuple(str(code) for code in RULES)
 
 
 @dataclass(frozen=True)
@@ -773,7 +754,7 @@ def _render_candidates_by_rule_section(
 
 
 def _group_by_rule(items: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
-    """Group findings by rule code in canonical NT101..NT205 order."""
+    """Group findings by rule code in canonical registry order."""
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for item in items:
         grouped[str(item["code"])].append(item)

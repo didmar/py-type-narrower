@@ -4,6 +4,7 @@ uv run stepdown fix py_type_narrower/
 uv run ruff check . --fix
 uv run ruff format .
 uv run ty check
+uv run python scripts/sync_readme.py
 
 # Ruff has no module-length rule: keep source modules navigable.
 max_lines=1000

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from py_type_narrower import __version__
 from py_type_narrower.models import AnalysisResult, NarrowingCandidate, VerificationStatus
+from py_type_narrower.registry import RULES
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -82,6 +83,7 @@ def format_sarif(result: AnalysisResult, project_root: Path) -> str:
                     "driver": {
                         "name": "py-type-narrower",
                         "version": __version__,
+                        "rules": _sarif_rule_descriptors(),
                     }
                 },
                 "results": sarif_results,
@@ -161,6 +163,21 @@ def _candidate_to_dict(cand: NarrowingCandidate, root: Path) -> dict[str, object
         "evidence": [{"kind": e.kind, "detail": e.detail} for e in cand.evidence],
         "blocking_diagnostics": cand.blocking_diagnostics,
     }
+
+
+def _sarif_rule_descriptors() -> list[dict[str, object]]:
+    """Describe every rule for SARIF consumers (e.g. GitHub code scanning)."""
+    return [
+        {
+            "id": str(spec.code),
+            "shortDescription": {
+                "text": spec.description.replace("`", "").replace("\\|", "|"),
+                "markdown": spec.description,
+            },
+            "properties": {"tier": spec.tier.value, "fix_safety": spec.fix_safety.rstrip("*")},
+        }
+        for spec in RULES.values()
+    ]
 
 
 def _candidate_to_sarif(cand: NarrowingCandidate, root: Path) -> dict[str, object]:
