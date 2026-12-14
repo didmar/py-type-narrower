@@ -7,7 +7,7 @@ uv run ty check
 
 # Ruff has no module-length rule: keep source modules navigable.
 max_lines=1000
-too_long=$(find py_type_narrower scripts -name '*.py' -print0 | xargs -0 wc -l | awk -v max="$max_lines" '$2 != "total" && $1 > max')
+too_long=$(find py_type_narrower scripts tests -name '*.py' -print0 | xargs -0 wc -l | awk -v max="$max_lines" '$2 != "total" && $1 > max')
 if [ -n "$too_long" ]; then
     echo "Modules over $max_lines lines:"
     echo "$too_long"
