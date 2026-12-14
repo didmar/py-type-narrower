@@ -167,7 +167,7 @@ def handle(mode: str) -> int:  # type-narrow: ignore[NT201]
 
 ### Flake8 Plugin
 
-Install with the `flake8` extra to expose Tier 1 (`NT101`–`NT109`) single-file rules directly in `flake8`:
+Install with the `flake8` extra to expose Tier 1 (`NT101`–`NT112`) single-file rules directly in `flake8`:
 
 ```bash
 pip install "py-type-narrower[flake8]"

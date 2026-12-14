@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 
 
 class TypeNarrowerChecker:
-    """Flake8 plugin running Tier 1 local type-narrowing rules (NT101-NT109).
+    """Flake8 plugin running Tier 1 local type-narrowing rules (NT101-NT112).
 
     Flake8 invokes checkers one file at a time, so only same-file callers,
     class hierarchies, enums, and TypedDicts are visible. Full-project CLI runs
